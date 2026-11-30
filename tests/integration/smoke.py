@@ -9474,11 +9474,14 @@ for e in cfg['data']['entries']:
                         r_c = api(
                             "POST", f"/api/config/config_entries/flow/{f}", submit
                         )
-                    if r_c.get("type") != "create_entry":
-                        if r_c.get("type") != "aborted":
-                            # flow still open (create genuinely failed) — close it.
-                            # ("aborted" means we already deleted it above.)
-                            api("DELETE", f"/api/config/config_entries/flow/{f}")
+                    if r_c.get("type") == "aborted":
+                        # offered-assert above already emitted the one loud fail for
+                        # this root cause; don't re-fail on the create check (one red
+                        # line, not two). The flow was already deleted above.
+                        pass
+                    elif r_c.get("type") != "create_entry":
+                        # flow still open (create genuinely failed) — close it.
+                        api("DELETE", f"/api/config/config_entries/flow/{f}")
                         # combined-create is the plumbing under test — a failure here
                         # is a regression, FAIL loud (not SKIP, which would mask it).
                         chk(
