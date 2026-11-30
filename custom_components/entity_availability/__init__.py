@@ -18,7 +18,10 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
 
 from .const import (
+    CONF_COMBINED_GROUPS,
+    CONF_COMBINED_GROUPS_OVERRIDES,
     CONF_ENTRY_TYPE,
+    CONF_GROUP_NAME,
     DM_CACHE_PREFIX,
     DOMAIN,
     ENTRY_TYPE_COMBINED,
@@ -284,7 +287,42 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Remove storage file when a config entry is deleted."""
+    """Remove storage file when a config entry is deleted.
+
+    Also prune the deleted group from any combined group that referenced it, so a
+    combined's combined_groups list never keeps a dead member id (which otherwise
+    lingers forever and spams per-tick "missing_groups" debug).
+    """
     await Store(
         hass, STORAGE_VERSION, f"{STORAGE_KEY_PREFIX}_{entry.entry_id}"
     ).async_remove()
+
+    # Only a GROUP/LABEL deletion can orphan a combined reference; a combined has
+    # no parent to prune from.
+    if entry.data.get(CONF_ENTRY_TYPE) not in (ENTRY_TYPE_GROUP, ENTRY_TYPE_LABEL):
+        return
+    removed_id = entry.entry_id
+    for combined in hass.config_entries.async_entries(DOMAIN):
+        if combined.data.get(CONF_ENTRY_TYPE) != ENTRY_TYPE_COMBINED:
+            continue
+        members: list[str] = combined.data.get(CONF_COMBINED_GROUPS, [])
+        if removed_id not in members:
+            continue
+        overrides: dict[str, str] = combined.data.get(
+            CONF_COMBINED_GROUPS_OVERRIDES, {}
+        )
+        hass.config_entries.async_update_entry(
+            combined,
+            data={
+                **combined.data,
+                CONF_COMBINED_GROUPS: [e for e in members if e != removed_id],
+                CONF_COMBINED_GROUPS_OVERRIDES: {
+                    k: v for k, v in overrides.items() if k != removed_id
+                },
+            },
+        )
+        _LOGGER.info(
+            "Pruned deleted group %s from combined group %s",
+            removed_id,
+            combined.data.get(CONF_GROUP_NAME, combined.entry_id),
+        )
