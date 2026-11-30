@@ -4057,10 +4057,15 @@ async def test_bus_events_multi_entity_recovery_final_count(
         assert device_b.is_offline is False
         assert len(recovered_events) == 2
 
-        # Events fire in entity insertion order
+        # Both device_a and device_b recovered — assert the SET, not the order.
+        # Firing order within a single sweep is not contractually guaranteed
+        # (it follows dict iteration, which can differ across environments), and
+        # this test's real guard is the FINAL-count check below, not ordering.
         first_evt, second_evt = recovered_events
-        assert first_evt.data["entity_id"] == "binary_sensor.device_a"
-        assert second_evt.data["entity_id"] == "binary_sensor.device_b"
+        assert {first_evt.data["entity_id"], second_evt.data["entity_id"]} == {
+            "binary_sensor.device_a",
+            "binary_sensor.device_b",
+        }
 
         # Both events see the FINAL offline set: empty. If the count were stamped
         # mid-loop, device_a's recovery event would report offline_count == 1
@@ -4317,15 +4322,14 @@ async def test_bus_events_low_battery_multi_entity_count(
         assert len(events) == 2
         # Counts are stamped after the full sweep, so both events reflect the
         # FINAL low-battery set (both devices), not the partial mid-loop state.
+        # Event FIRING order is not a contract (follows dict iteration), so assert
+        # the SET of entities; the real guard is the FINAL-count check per event.
         both = {"binary_sensor.device_a", "binary_sensor.device_b"}
-        first = events[0]
-        assert first.data["entity_id"] == "binary_sensor.device_a"
-        assert first.data["low_battery_count"] == 2
-        assert set(first.data["low_battery_entities"]) == both
-        second = events[1]
-        assert second.data["entity_id"] == "binary_sensor.device_b"
-        assert second.data["low_battery_count"] == 2
-        assert set(second.data["low_battery_entities"]) == both
+        first, second = events
+        assert {first.data["entity_id"], second.data["entity_id"]} == both
+        for evt in (first, second):
+            assert evt.data["low_battery_count"] == 2
+            assert set(evt.data["low_battery_entities"]) == both
 
 
 async def test_bus_events_mixed_categories_single_sweep(
