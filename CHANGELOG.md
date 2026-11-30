@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.8.1] - 2026-11-30
+
+### Performance
+- **Combined group breakdown builds each member's device set once per rebuild instead of ~18 times.** The per-group breakdown in a combined group's summary attributes ran ~18 category predicates (online/offline/stale/low-battery/suppressed/poor-signal and their non-essential variants), and each predicate independently re-walked every device in the member group and re-applied the non-essential override. On a profile of a large install this combined attribute build was the integration's single largest steady-state CPU cost. The override-adjusted device set is now built once per member group per rebuild and every predicate filters that one set, cutting the non-essential-override work by ~83% and the per-rebuild time by ~72% on a synthetic worst-case (combined group over 24 member groups). No behavior change: every published attribute — including the per-category entity lists, where a collapsed device with an offline member and a stale member still appears in both lists under its own matching member id — is identical.
+
 ## [0.8.0] - 2026-11-25
 
 ### Performance
