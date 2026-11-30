@@ -9578,6 +9578,16 @@ for e in cfg['data']['entries']:
                             True,
                             f"overrides still={overrides}",
                         )
+                        # Guard the false-green: "G1 not in overrides" also passes if
+                        # the prune wrongly dropped the WHOLE overrides dict. Assert
+                        # the survivor's override is still there (prune filters only
+                        # the removed id, not every key).
+                        chk(
+                            "EC154 surviving member's override retained",
+                            overrides.get(ec154_g2),
+                            "keep",
+                            f"overrides={overrides}",
+                        )
         finally:
             # teardown: combined FIRST (so deleting G2 can't trigger the prune path),
             # then the groups. G1 already deleted in the happy path.
