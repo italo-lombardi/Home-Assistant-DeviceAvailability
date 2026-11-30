@@ -16,8 +16,51 @@ from homeassistant.helpers import (
     entity_registry as er,
 )
 
+from .const import DOMAIN as _DOMAIN
+
 if TYPE_CHECKING:  # pragma: no cover
     from .models import DeviceState
+
+
+# Shared per-registry name-resolution cache, keyed in hass.data[DOMAIN]. Both
+# sub-dicts hold registry-derived values only (area name; device display name),
+# so they stay valid until a registry edit — the integration clears them on
+# entity/device/area registry-updated events (see __init__.async_setup). Scoped
+# to the whole integration (not per entry) so a hot entity resolves ONCE per
+# tick across every group's sensors, not once per sensor — the cost scales with
+# entity count, so this is the lever on large installs.
+NAME_CACHE_KEY = "_name_cache"
+
+
+def _name_cache(hass: HomeAssistant) -> dict[str, dict] | None:
+    """Return the shared name cache, or None if setup has not created it.
+
+    None → callers resolve directly (uncached but correct): keeps the resolvers
+    pure and safe when called before setup or in a unit test without the slot.
+    """
+    domain_data = hass.data.get(_DOMAIN)
+    if not isinstance(domain_data, dict):
+        return None
+    cache = domain_data.get(NAME_CACHE_KEY)
+    return cache if isinstance(cache, dict) else None
+
+
+def init_name_cache(hass: HomeAssistant) -> dict[str, dict]:
+    """Create (idempotently) the shared name cache in hass.data[DOMAIN]."""
+    domain_data = hass.data.setdefault(_DOMAIN, {})
+    cache = domain_data.get(NAME_CACHE_KEY)
+    if not isinstance(cache, dict):
+        cache = {"area": {}, "dev": {}}
+        domain_data[NAME_CACHE_KEY] = cache
+    return cache
+
+
+def clear_name_cache(hass: HomeAssistant) -> None:
+    """Drop all cached name resolutions (called on any registry-updated event)."""
+    cache = _name_cache(hass)
+    if cache is not None:
+        cache["area"].clear()
+        cache["dev"].clear()
 
 
 # Suffix → network type inference. Only unambiguous mappings (LQI = Zigbee).
@@ -179,8 +222,22 @@ def build_signal_map(
 def resolve_area_name(hass: HomeAssistant, entity_id: str) -> str | None:
     """Return the area name for entity_id, or None if unassigned.
 
-    Priority: entity area_id → device area_id → None.
+    Priority: entity area_id → device area_id → None. Fully registry-derived, so
+    the result is memoized in the shared name cache and reused until a registry
+    edit clears it (see ``clear_name_cache``).
     """
+    cache = _name_cache(hass)
+    if cache is not None:
+        area_cache = cache["area"]
+        if entity_id in area_cache:
+            return area_cache[entity_id]
+    result = _resolve_area_name_uncached(hass, entity_id)
+    if cache is not None:
+        cache["area"][entity_id] = result
+    return result
+
+
+def _resolve_area_name_uncached(hass: HomeAssistant, entity_id: str) -> str | None:
     ent_reg = er.async_get(hass)
     entry = ent_reg.async_get(entity_id)
     if not entry:
@@ -204,19 +261,44 @@ def resolve_display_name(
 
     If use_device_names is True, prefer the device name from the device registry.
     Falls back to friendly_name state attribute, then to an entity_id slug.
+
+    Only the device-name branch (registry-derived) is cached; the friendly_name
+    fallback reads live state (NOT a registry event) and is never cached, so a
+    friendly_name change is always reflected immediately.
     """
     if use_device_names:
-        ent_reg = er.async_get(hass)
-        entry = ent_reg.async_get(entity_id)
-        if entry and entry.device_id:
-            dev_reg = dr.async_get(hass)
-            device = dev_reg.async_get(entry.device_id)
-            if device and (device.name_by_user or device.name):
-                return device.name_by_user or device.name
+        device_name = _resolve_device_name(hass, entity_id)
+        if device_name is not None:
+            return device_name
     state = hass.states.get(entity_id)
     if state and state.attributes.get("friendly_name"):
         return state.attributes["friendly_name"]
     return entity_id.split(".")[-1].replace("_", " ").title()
+
+
+def _resolve_device_name(hass: HomeAssistant, entity_id: str) -> str | None:
+    """Return the entity's device display name (name_by_user or name), or None.
+
+    Registry-derived → memoized in the shared name cache (``dev`` sub-dict),
+    cleared on registry edits. None means "no device name — use the live
+    friendly_name fallback", and is itself cached so repeat misses don't re-walk.
+    """
+    cache = _name_cache(hass)
+    if cache is not None:
+        dev_cache = cache["dev"]
+        if entity_id in dev_cache:
+            return dev_cache[entity_id]
+    ent_reg = er.async_get(hass)
+    entry = ent_reg.async_get(entity_id)
+    result: str | None = None
+    if entry and entry.device_id:
+        dev_reg = dr.async_get(hass)
+        device = dev_reg.async_get(entry.device_id)
+        if device and (device.name_by_user or device.name):
+            result = device.name_by_user or device.name
+    if cache is not None:
+        cache["dev"][entity_id] = result
+    return result
 
 
 def dedup_display_names(names: list[str]) -> list[str]:
