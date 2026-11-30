@@ -267,3 +267,44 @@ async def test_resolvers_safe_without_cache_slot(hass: HomeAssistant) -> None:
     assert resolve_area_name(hass, eid) == "Office"
     hass.states.async_set("binary_sensor.n", "on", {"friendly_name": "N"})
     assert resolve_display_name(hass, "binary_sensor.n") == "N"
+
+
+async def test_device_name_cache_hit(hass: HomeAssistant) -> None:
+    """resolve_display_name device-name branch caches + reuses (dev sub-dict)."""
+    init_name_cache(hass)
+    ent_reg = er.async_get(hass)
+    dev_reg = dr.async_get(hass)
+    reg = MockConfigEntry(domain=DOMAIN, entry_id="h_dev", title="R")
+    reg.add_to_hass(hass)
+    device = dev_reg.async_get_or_create(
+        config_entry_id="h_dev", identifiers={(DOMAIN, "dn")}, name="Living Room Lamp"
+    )
+    ent = ent_reg.async_get_or_create(
+        "binary_sensor", "t", "dn_ent", suggested_object_id="dn_ent"
+    )
+    ent_reg.async_update_entity(ent.entity_id, device_id=device.id)
+
+    assert resolve_display_name(hass, ent.entity_id, True) == "Living Room Lamp"
+    from unittest.mock import patch
+
+    from custom_components.entity_availability import helpers
+
+    with patch.object(helpers.er, "async_get", wraps=helpers.er.async_get) as spy:
+        # second resolve served from the dev cache — no registry walk
+        assert resolve_display_name(hass, ent.entity_id, True) == "Living Room Lamp"
+    assert spy.call_count == 0
+
+
+def test_init_name_cache_idempotent(hass: HomeAssistant) -> None:
+    """Second init returns the SAME cache object (does not wipe a populated one)."""
+    first = init_name_cache(hass)
+    first["area"]["x"] = "Y"
+    second = init_name_cache(hass)
+    assert second is first
+    assert second["area"]["x"] == "Y"  # not reset
+
+
+def test_clear_name_cache_no_slot_is_noop(hass: HomeAssistant) -> None:
+    """clear_name_cache tolerates a missing cache slot (no crash)."""
+    hass.data.pop(DOMAIN, None)
+    clear_name_cache(hass)  # must not raise
