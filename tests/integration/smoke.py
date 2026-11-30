@@ -9507,7 +9507,8 @@ for e in cfg['data']['entries']:
 
                         def _c_data():
                             try:
-                                cfg = json.load(open(_CE_STORAGE))
+                                with open(_CE_STORAGE) as _fh:
+                                    cfg = json.load(_fh)
                             except (OSError, ValueError):
                                 return {}
                             for e in cfg.get("data", {}).get("entries", []):
@@ -9518,9 +9519,8 @@ for e in cfg['data']['entries']:
                         # wait for the debounced create write to land the members
                         _d0_deadline = time.time() + 5
                         d0 = _c_data()
-                        while (
-                            time.time() < _d0_deadline
-                            and ec154_g1 not in d0.get("combined_groups", [])
+                        while time.time() < _d0_deadline and ec154_g1 not in d0.get(
+                            "combined_groups", []
                         ):
                             time.sleep(0.3)
                             d0 = _c_data()
