@@ -11,7 +11,10 @@ from homeassistant.components.lovelace.resources import ResourceStorageCollectio
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
 
 from .const import (
@@ -25,6 +28,7 @@ from .const import (
     STORAGE_VERSION,
 )
 from .coordinator import EntityAvailabilityCoordinator
+from .helpers import clear_name_cache, init_name_cache
 from .services import async_setup_services, async_unload_services
 
 _LOGGER = logging.getLogger(__name__)
@@ -62,6 +66,28 @@ def _get_version() -> str:
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     """Set up the Entity Availability integration."""
     await _async_purge_orphaned_storage(hass)
+
+    # Shared name-resolution cache + its invalidation. resolve_area_name /
+    # resolve_display_name walk the entity→device→area registries on every call,
+    # and the same entity_ids are re-resolved many times per tick across every
+    # group's sensors — the cost scales with entity count, so it bites large
+    # installs hardest. Cache the registry-derived results once per registry-
+    # stable window, shared across all EA sensors, and clear wholesale on any
+    # registry edit (rare). Registered once at integration setup — NOT per
+    # coordinator — so one listener set covers every group.
+    init_name_cache(hass)
+
+    @callback
+    def _on_registry_update(_event) -> None:
+        clear_name_cache(hass)
+
+    for signal in (
+        er.EVENT_ENTITY_REGISTRY_UPDATED,
+        dr.EVENT_DEVICE_REGISTRY_UPDATED,
+        ar.EVENT_AREA_REGISTRY_UPDATED,
+    ):
+        hass.bus.async_listen(signal, _on_registry_update)
+
     return True
 
 

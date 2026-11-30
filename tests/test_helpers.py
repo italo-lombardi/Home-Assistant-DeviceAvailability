@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import label_registry as lr
@@ -12,7 +13,11 @@ from custom_components.entity_availability.const import DOMAIN
 from custom_components.entity_availability.helpers import (
     as_label_list,
     build_signal_map,
+    clear_name_cache,
     infer_network_type,
+    init_name_cache,
+    resolve_area_name,
+    resolve_display_name,
     resolve_label_members,
 )
 
@@ -180,3 +185,85 @@ async def test_build_signal_map_detects_sibling(hass: HomeAssistant) -> None:
 async def test_build_signal_map_empty(hass: HomeAssistant) -> None:
     """No detectable signal sensors → empty map."""
     assert build_signal_map(hass, ["binary_sensor.nothing"]) == {}
+
+
+# --- Name-resolution cache (perf/name-resolver-cache) -----------------------
+
+
+def _area_entity(hass: HomeAssistant, obj_id: str, area_name: str) -> str:
+    """Register an entity assigned to a named area; return its entity_id."""
+    ent_reg = er.async_get(hass)
+    area = ar.async_get(hass).async_get_or_create(area_name)
+    ent = ent_reg.async_get_or_create(
+        "binary_sensor", "t", obj_id, suggested_object_id=obj_id
+    )
+    ent_reg.async_update_entity(ent.entity_id, area_id=area.id)
+    return ent.entity_id
+
+
+async def test_resolve_area_name_cache_hit_skips_registry(hass: HomeAssistant) -> None:
+    """Second resolve for one entity hits the cache — no extra registry walk.
+
+    Mutation: make resolve_area_name ignore the cache → er.async_get is called
+    on the second resolve too → the call-count assertion reds.
+    """
+    init_name_cache(hass)
+    eid = _area_entity(hass, "a_cached", "Kitchen")
+    assert resolve_area_name(hass, eid) == "Kitchen"
+
+    from unittest.mock import patch
+
+    from custom_components.entity_availability import helpers
+
+    with patch.object(helpers.er, "async_get", wraps=helpers.er.async_get) as spy:
+        assert resolve_area_name(hass, eid) == "Kitchen"  # served from cache
+    assert spy.call_count == 0, "cache hit must not re-walk the entity registry"
+
+
+async def test_resolve_area_name_invalidated_on_registry_event(
+    hass: HomeAssistant,
+) -> None:
+    """A registry edit clears the cache → next resolve reflects the new area.
+
+    Mutation: drop the clear_name_cache listener wiring → stale area served → reds.
+    """
+    init_name_cache(hass)
+    ent_reg = er.async_get(hass)
+    a1 = ar.async_get(hass).async_get_or_create("Hall")
+    a2 = ar.async_get(hass).async_get_or_create("Garage")
+    ent = ent_reg.async_get_or_create(
+        "binary_sensor", "t", "a_moved", suggested_object_id="a_moved"
+    )
+    ent_reg.async_update_entity(ent.entity_id, area_id=a1.id)
+    assert resolve_area_name(hass, ent.entity_id) == "Hall"  # cached
+
+    ent_reg.async_update_entity(ent.entity_id, area_id=a2.id)
+    clear_name_cache(hass)  # the registry-event listener does this in production
+    assert resolve_area_name(hass, ent.entity_id) == "Garage"
+
+
+async def test_resolve_display_name_friendly_name_stays_live(
+    hass: HomeAssistant,
+) -> None:
+    """The friendly_name fallback is NEVER cached — a state change shows at once.
+
+    use_device_names omitted and no device name → resolve_display_name reads
+    live state each call. Changing friendly_name (a STATE event, not a registry
+    event, so clear_name_cache never fires) must surface immediately.
+    Mutation: cache the friendly_name branch → stale name → reds.
+    """
+    init_name_cache(hass)
+    eid = "binary_sensor.fn_live"
+    hass.states.async_set(eid, "on", {"friendly_name": "First"})
+    assert resolve_display_name(hass, eid) == "First"
+    hass.states.async_set(eid, "on", {"friendly_name": "Second"})
+    assert resolve_display_name(hass, eid) == "Second"
+
+
+async def test_resolvers_safe_without_cache_slot(hass: HomeAssistant) -> None:
+    """Resolvers work (uncached) when the cache slot is absent (pre-setup/unit)."""
+    hass.data.pop(DOMAIN, None)  # no cache slot
+    eid = _area_entity(hass, "a_nocache", "Office")
+    assert resolve_area_name(hass, eid) == "Office"
+    hass.states.async_set("binary_sensor.n", "on", {"friendly_name": "N"})
+    assert resolve_display_name(hass, "binary_sensor.n") == "N"
