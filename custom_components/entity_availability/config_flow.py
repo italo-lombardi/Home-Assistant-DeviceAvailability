@@ -982,9 +982,14 @@ class CombinedGroupOptionsFlow(OptionsFlow):
             # Unloaded groups count toward the <2 minimum: if 2+ unloaded groups
             # exist they satisfy validation even when all loaded groups are excluded.
             # This is intentional — unloaded groups are a transient state, not a
-            # user removal.
+            # user removal. BUT only preserve ids that are still a real config
+            # entry; a deleted member group (e.g. replaced by a same-named label
+            # group with a new entry_id) is NOT transient — re-appending it would
+            # persist a dead id back into combined_groups forever. Drop those.
             for eid in current_combined:
-                if eid not in loaded_eids:
+                if eid not in loaded_eids and self.hass.config_entries.async_get_entry(
+                    eid
+                ):
                     combined_groups.append(eid)
                     if eid in current_overrides:
                         overrides[eid] = current_overrides[eid]

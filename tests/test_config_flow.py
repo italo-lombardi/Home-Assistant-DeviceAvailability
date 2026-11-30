@@ -1028,14 +1028,25 @@ async def test_combined_options_flow_preserves_unloaded_groups(
     assert "Group A" in schema_keys
     assert "Group B" in schema_keys
 
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        {
-            "combined_name": "Preserve Combined",
-            "Group A": NE_OVERRIDE_KEEP,
-            "Group B": NE_OVERRIDE_KEEP,
-        },
-    )
+    # The two unloaded eids are transient (real entries, just not LOADED): the
+    # prune keeps an unloaded id ONLY if async_get_entry still finds it. Simulate
+    # "still exists but unloaded" by making async_get_entry truthy for them.
+    _real_get = hass.config_entries.async_get_entry
+
+    def _get_entry(eid):
+        if eid in (unloaded_eid, unloaded_no_override_eid):
+            return object()  # exists (transient-unloaded) → preserve
+        return _real_get(eid)
+
+    with patch.object(hass.config_entries, "async_get_entry", side_effect=_get_entry):
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            {
+                "combined_name": "Preserve Combined",
+                "Group A": NE_OVERRIDE_KEEP,
+                "Group B": NE_OVERRIDE_KEEP,
+            },
+        )
     assert result["type"] == FlowResultType.CREATE_ENTRY
     # Loaded groups still present
     assert entry_a.entry_id in combined.data[CONF_COMBINED_GROUPS]
@@ -1050,6 +1061,61 @@ async def test_combined_options_flow_preserves_unloaded_groups(
     )
     # Unloaded group without stored override is not in overrides
     assert unloaded_no_override_eid not in combined.data[CONF_COMBINED_GROUPS_OVERRIDES]
+
+
+async def test_combined_options_flow_drops_deleted_member_on_save(
+    hass: HomeAssistant,
+) -> None:
+    """Editing a combined does NOT re-persist a DELETED member id. The old flow
+    preserved every not-loaded id, re-writing dead ids forever (the stale-ref
+    bug); now a not-loaded id is kept ONLY if its config entry still exists.
+
+    `dead_eid` has no config entry (async_get_entry → None), so the save drops it
+    and its override. Mutation: remove the async_get_entry guard in the preserve
+    loop → dead_eid survives → this test reds.
+    """
+    entry_a = await _create_group_entry(hass, "Group A", ["binary_sensor.a"])
+    entry_b = await _create_group_entry(hass, "Group B", ["binary_sensor.b"])
+    dead_eid = "deleted_member_eid"  # no config entry — genuinely gone
+
+    combined = MockConfigEntry(
+        version=1,
+        domain=DOMAIN,
+        title="Edit Drops Dead",
+        data={
+            CONF_ENTRY_TYPE: ENTRY_TYPE_COMBINED,
+            CONF_GROUP_NAME: "Edit Drops Dead",
+            CONF_COMBINED_GROUPS: [entry_a.entry_id, entry_b.entry_id, dead_eid],
+            CONF_COMBINED_GROUPS_OVERRIDES: {
+                entry_a.entry_id: NE_OVERRIDE_KEEP,
+                dead_eid: NE_OVERRIDE_ALL_ESSENTIAL,
+            },
+        },
+        entry_id="combined_edit_drops",
+        unique_id=f"{DOMAIN}_combined_edit_drops",
+    )
+    combined.add_to_hass(hass)
+    with patch(
+        "custom_components.entity_availability.async_setup_entry", return_value=True
+    ):
+        await hass.config_entries.async_setup(combined.entry_id)
+        await hass.async_block_till_done()
+
+    result = await hass.config_entries.options.async_init(combined.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            "combined_name": "Edit Drops Dead",
+            "Group A": NE_OVERRIDE_KEEP,
+            "Group B": NE_OVERRIDE_KEEP,
+        },
+    )
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert entry_a.entry_id in combined.data[CONF_COMBINED_GROUPS]
+    assert entry_b.entry_id in combined.data[CONF_COMBINED_GROUPS]
+    # The deleted member and its override are NOT carried forward.
+    assert dead_eid not in combined.data[CONF_COMBINED_GROUPS]
+    assert dead_eid not in combined.data[CONF_COMBINED_GROUPS_OVERRIDES]
 
 
 async def test_combined_options_flow_unloaded_groups_count_toward_minimum(
@@ -1097,15 +1163,25 @@ async def test_combined_options_flow_unloaded_groups_count_toward_minimum(
         await hass.async_block_till_done()
 
     result = await hass.config_entries.options.async_init(combined.entry_id)
-    # User excludes both loaded groups — 2 unloaded groups still satisfy minimum
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        {
-            "combined_name": "Min Test Combined",
-            "Group A": NE_OVERRIDE_EXCLUDED,
-            "Group B": NE_OVERRIDE_EXCLUDED,
-        },
-    )
+    # User excludes both loaded groups — 2 unloaded groups still satisfy minimum.
+    # The unloaded ids are transient (exist but not LOADED): make async_get_entry
+    # find them so the prune preserves them (a deleted id would be dropped).
+    _real_get = hass.config_entries.async_get_entry
+
+    def _get_entry(eid):
+        if eid in (unloaded_eid_1, unloaded_eid_2):
+            return object()
+        return _real_get(eid)
+
+    with patch.object(hass.config_entries, "async_get_entry", side_effect=_get_entry):
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            {
+                "combined_name": "Min Test Combined",
+                "Group A": NE_OVERRIDE_EXCLUDED,
+                "Group B": NE_OVERRIDE_EXCLUDED,
+            },
+        )
     assert result["type"] == FlowResultType.CREATE_ENTRY
     # Loaded groups excluded, unloaded groups preserved
     assert entry_a.entry_id not in combined.data[CONF_COMBINED_GROUPS]

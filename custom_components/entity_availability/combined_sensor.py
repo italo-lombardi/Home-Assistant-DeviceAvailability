@@ -99,6 +99,34 @@ async def async_setup_entry(
     combined_entry_ids: list[str] = entry.data.get(CONF_COMBINED_GROUPS, [])
     ne_overrides: dict[str, str] = entry.data.get(CONF_COMBINED_GROUPS_OVERRIDES, {})
 
+    # Self-heal stale member ids: drop any member whose config entry no longer
+    # exists (a deleted group — e.g. replaced by a same-named label group with a
+    # new entry_id). Use async_get_entry (entry presence), NOT hass.data /
+    # coordinator presence: a valid member may simply not be set up yet due to
+    # load ordering, and must be kept. Only genuinely-deleted ids are pruned.
+    # Persists the cleaned list back once so the orphan stops recurring in logs.
+    live_ids = [
+        eid for eid in combined_entry_ids if hass.config_entries.async_get_entry(eid)
+    ]
+    if len(live_ids) != len(combined_entry_ids):
+        dropped = [e for e in combined_entry_ids if e not in live_ids]
+        _LOGGER.info(
+            "[%s] pruning %d stale member group id(s) with no config entry: %s",
+            group_name,
+            len(dropped),
+            dropped,
+        )
+        combined_entry_ids = live_ids
+        ne_overrides = {k: v for k, v in ne_overrides.items() if k in live_ids}
+        hass.config_entries.async_update_entry(
+            entry,
+            data={
+                **entry.data,
+                CONF_COMBINED_GROUPS: combined_entry_ids,
+                CONF_COMBINED_GROUPS_OVERRIDES: ne_overrides,
+            },
+        )
+
     async_add_entities(
         [
             CombinedGroupSensor(

@@ -34,6 +34,7 @@ from custom_components.entity_availability.const import (
     CONF_BATTERY_THRESHOLD,
     CONF_COLLAPSE_DEVICES,
     CONF_COMBINED_GROUPS,
+    CONF_COMBINED_GROUPS_OVERRIDES,
     CONF_ENTITIES,
     CONF_ENTRY_TYPE,
     CONF_GROUP_NAME,
@@ -2236,6 +2237,44 @@ class TestAsyncSetupEntry:
         assert CombinedOfflineCountSensor in types
         assert CombinedRecentlyOfflineSensor in types
         assert CombinedRecentlyRecoveredSensor in types
+
+    async def test_setup_self_heals_dead_member_id(
+        self, mock_hass: HomeAssistant, group_entry_a, group_entry_b
+    ):
+        """A member id with no config entry (deleted group) is pruned from the
+        combined's stored combined_groups + overrides on setup; live members kept."""
+        group_entry_a.add_to_hass(mock_hass)
+        group_entry_b.add_to_hass(mock_hass)
+        combined = _make_combined_entry(
+            "c_heal", "Heal", ["entry_a", "dead_id", "entry_b"]
+        )
+        combined.add_to_hass(mock_hass)
+        mock_hass.config_entries.async_update_entry(
+            combined,
+            data={
+                **combined.data,
+                CONF_COMBINED_GROUPS_OVERRIDES: {"dead_id": "keep", "entry_a": "keep"},
+            },
+        )
+
+        await async_setup_entry(mock_hass, combined, lambda e: None)
+
+        assert combined.data[CONF_COMBINED_GROUPS] == ["entry_a", "entry_b"]
+        assert "dead_id" not in combined.data[CONF_COMBINED_GROUPS_OVERRIDES]
+        assert combined.data[CONF_COMBINED_GROUPS_OVERRIDES] == {"entry_a": "keep"}
+
+    async def test_setup_no_rewrite_when_all_members_live(
+        self, mock_hass: HomeAssistant, group_entry_a, group_entry_b, combined_entry
+    ):
+        """All members resolve → async_update_entry NOT called (no spurious reload)."""
+        group_entry_a.add_to_hass(mock_hass)
+        group_entry_b.add_to_hass(mock_hass)
+        combined_entry.add_to_hass(mock_hass)
+
+        with patch.object(mock_hass.config_entries, "async_update_entry") as upd:
+            await async_setup_entry(mock_hass, combined_entry, lambda e: None)
+
+        upd.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

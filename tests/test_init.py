@@ -17,10 +17,12 @@ from custom_components.entity_availability import (
 )
 from custom_components.entity_availability.const import (
     CONF_COMBINED_GROUPS,
+    CONF_COMBINED_GROUPS_OVERRIDES,
     CONF_ENTRY_TYPE,
     CONF_GROUP_NAME,
     DOMAIN,
     ENTRY_TYPE_COMBINED,
+    ENTRY_TYPE_GROUP,
 )
 from custom_components.entity_availability.coordinator import (
     EntityAvailabilityCoordinator,
@@ -853,3 +855,94 @@ async def test_async_remove_entry_removes_storage(mock_hass: HomeAssistant) -> N
         f"{STORAGE_KEY_PREFIX}_{entry.entry_id}",
     )
     mock_remove.assert_called_once()
+
+
+def _make_group_entry(entry_id: str, name: str) -> MockConfigEntry:
+    return MockConfigEntry(
+        version=1,
+        domain=DOMAIN,
+        title=name,
+        data={CONF_ENTRY_TYPE: ENTRY_TYPE_GROUP, CONF_GROUP_NAME: name},
+        entry_id=entry_id,
+        unique_id=f"{DOMAIN}_{name.lower().replace(' ', '_')}",
+    )
+
+
+async def test_remove_group_prunes_it_from_combined(mock_hass: HomeAssistant) -> None:
+    """Deleting a member group strips its id (and override) from every combined."""
+    hass = mock_hass
+    g_del = _make_group_entry("g_del", "Doomed")
+    g_del.add_to_hass(hass)
+    g_live = _make_group_entry("g_live", "Keeper")
+    g_live.add_to_hass(hass)
+    combined = MockConfigEntry(
+        version=1,
+        domain=DOMAIN,
+        title="C",
+        data={
+            CONF_ENTRY_TYPE: ENTRY_TYPE_COMBINED,
+            CONF_GROUP_NAME: "C",
+            CONF_COMBINED_GROUPS: ["g_del", "g_live"],
+            CONF_COMBINED_GROUPS_OVERRIDES: {
+                "g_del": "all_essential",
+                "g_live": "keep",
+            },
+        },
+        entry_id="c_prune",
+        unique_id=f"{DOMAIN}_combined_c_prune",
+    )
+    combined.add_to_hass(hass)
+
+    with patch("custom_components.entity_availability.Store", autospec=True):
+        await async_remove_entry(hass, g_del)
+
+    assert combined.data[CONF_COMBINED_GROUPS] == ["g_live"]
+    assert "g_del" not in combined.data[CONF_COMBINED_GROUPS_OVERRIDES]
+    assert combined.data[CONF_COMBINED_GROUPS_OVERRIDES] == {"g_live": "keep"}
+
+
+async def test_remove_combined_prunes_nothing(mock_hass: HomeAssistant) -> None:
+    """Deleting a COMBINED entry does not touch other combined groups' lists."""
+    hass = mock_hass
+    other = MockConfigEntry(
+        version=1,
+        domain=DOMAIN,
+        title="Other",
+        data={
+            CONF_ENTRY_TYPE: ENTRY_TYPE_COMBINED,
+            CONF_GROUP_NAME: "Other",
+            CONF_COMBINED_GROUPS: ["c_gone", "g_live"],
+        },
+        entry_id="c_other",
+        unique_id=f"{DOMAIN}_combined_c_other",
+    )
+    other.add_to_hass(hass)
+    gone = _make_combined_entry("c_gone", "Gone", ["x", "y"])
+    gone.add_to_hass(hass)
+
+    with patch("custom_components.entity_availability.Store", autospec=True):
+        await async_remove_entry(hass, gone)
+
+    # Removing a combined prunes nothing — 'c_gone' stays in Other's list untouched.
+    assert other.data[CONF_COMBINED_GROUPS] == ["c_gone", "g_live"]
+
+
+async def test_remove_group_skips_combined_not_referencing_it(
+    mock_hass: HomeAssistant,
+) -> None:
+    """Deleting a group leaves combined groups that don't reference it untouched."""
+    hass = mock_hass
+    g_del = _make_group_entry("g_unref", "Unreferenced")
+    g_del.add_to_hass(hass)
+    combined = _make_combined_entry("c_unref", "C", ["other_a", "other_b"])
+    combined.add_to_hass(hass)
+
+    with (
+        patch("custom_components.entity_availability.Store", autospec=True),
+        patch.object(hass.config_entries, "async_update_entry") as upd,
+    ):
+        await async_remove_entry(hass, g_del)
+
+    # Combined does not list g_unref → it is skipped, never rewritten.
+    assert combined.data[CONF_COMBINED_GROUPS] == ["other_a", "other_b"]
+    upd.assert_not_called()
