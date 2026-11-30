@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
@@ -308,3 +309,42 @@ def test_clear_name_cache_no_slot_is_noop(hass: HomeAssistant) -> None:
     """clear_name_cache tolerates a missing cache slot (no crash)."""
     hass.data.pop(DOMAIN, None)
     clear_name_cache(hass)  # must not raise
+
+
+@pytest.mark.parametrize(
+    "signal",
+    [
+        er.EVENT_ENTITY_REGISTRY_UPDATED,
+        dr.EVENT_DEVICE_REGISTRY_UPDATED,
+        ar.EVENT_AREA_REGISTRY_UPDATED,
+    ],
+)
+async def test_registry_event_clears_name_cache(
+    hass: HomeAssistant, signal: str
+) -> None:
+    """The REAL wiring: async_setup registers listeners that clear the cache on
+    each registry-updated event. Drives async_setup, seeds the cache, fires the
+    event on the bus, asserts the cache is emptied.
+
+    Guards the only invalidation mechanism end-to-end — a direct clear_name_cache
+    call does NOT prove the listeners are wired. Parametrized over all three
+    registries so dropping ANY signal from the async_setup tuple reds this. Also
+    reds if the whole listener block is removed (the cache would never clear).
+    """
+    from custom_components.entity_availability import async_setup
+    from custom_components.entity_availability.helpers import _name_cache
+
+    assert await async_setup(hass, {}) is True
+    cache = _name_cache(hass)
+    assert cache is not None
+    cache["area"]["binary_sensor.x"] = "OldArea"
+    cache["dev"]["binary_sensor.x"] = "OldDev"
+
+    hass.bus.async_fire(
+        signal,
+        {"action": "update", "entity_id": "binary_sensor.x", "changes": {}},
+    )
+    await hass.async_block_till_done()
+
+    assert cache["area"] == {}, f"{signal} did not clear the area cache"
+    assert cache["dev"] == {}, f"{signal} did not clear the dev cache"
