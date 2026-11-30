@@ -366,6 +366,91 @@ class TestCrossCategoryCollapse:
         assert off.native_value == 1
         assert stale.native_value == 1
 
+    def test_combined_breakdown_per_category_first_match_identity(self, mock_hass):
+        # Hoist guard (perf/combined-attr-hoist): the combined group-breakdown
+        # must emit, per category, the FIRST member satisfying THAT predicate for
+        # a collapsed device — NOT one shared representative reused across
+        # categories. Device "mdev" has an offline member and a stale member;
+        # the combined breakdown's offline_entities and stale_entities must each
+        # carry the matching member's id (different ids, same device).
+        _register_entity(mock_hass, "binary_sensor.m_off", "mdev")
+        _register_entity(mock_hass, "binary_sensor.m_stale", "mdev")
+        states = {
+            # Insertion order: offline first, stale second. The global collapse
+            # representative is the worst-severity member (offline), so a naive
+            # "resolve one rep per device" hoist would wrongly report the offline
+            # id in BOTH lists — this test reds on that mutation.
+            "binary_sensor.m_off": DeviceState(
+                entity_id="binary_sensor.m_off", is_offline=True
+            ),
+            "binary_sensor.m_stale": DeviceState(
+                entity_id="binary_sensor.m_stale", is_stale=True
+            ),
+        }
+        coord = _make_group_coord(mock_hass, "grp_mdev", states)
+        mock_hass.data[DOMAIN] = {"grp_mdev": coord}
+        combined_entry = MockConfigEntry(
+            domain=DOMAIN, entry_id="combined_mdev", title="Combined MDev"
+        )
+        summary = CombinedGroupSensor(
+            mock_hass, combined_entry, "Combined MDev", "combined_mdev", ["grp_mdev"]
+        )
+        grp = summary.extra_state_attributes["groups"]["grp_mdev"]
+        # One physical device, present in BOTH categories under its own member id.
+        assert grp["offline_entities"] == ["binary_sensor.m_off"]
+        assert grp["stale_entities"] == ["binary_sensor.m_stale"]
+        assert grp["offline"] == 1
+        assert grp["stale"] == 1
+
+    def test_combined_breakdown_builds_override_set_once(self, mock_hass):
+        # Hoist perf assertion: _build_extra_state_attributes must apply the NE
+        # override ONCE per device per rebuild (one pass), not once per predicate
+        # (~18x). Before the hoist, _apply_ne_override was called ~18*N times per
+        # group; after, ~N. Spy the module-level override and assert the count is
+        # bounded by (devices * small constant), well under the old 18x.
+        import custom_components.entity_availability.combined_sensor as cs
+
+        _register_entity(mock_hass, "binary_sensor.p_off", "pdev")
+        _register_entity(mock_hass, "binary_sensor.p_stale", "pdev")
+        _register_entity(mock_hass, "binary_sensor.p_ok", "pdev2")
+        states = {
+            "binary_sensor.p_off": DeviceState(
+                entity_id="binary_sensor.p_off", is_offline=True
+            ),
+            "binary_sensor.p_stale": DeviceState(
+                entity_id="binary_sensor.p_stale", is_stale=True
+            ),
+            "binary_sensor.p_ok": DeviceState(entity_id="binary_sensor.p_ok"),
+        }
+        coord = _make_group_coord(mock_hass, "grp_pdev", states)
+        mock_hass.data[DOMAIN] = {"grp_pdev": coord}
+        combined_entry = MockConfigEntry(
+            domain=DOMAIN, entry_id="combined_pdev", title="Combined PDev"
+        )
+        summary = CombinedGroupSensor(
+            mock_hass, combined_entry, "Combined PDev", "combined_pdev", ["grp_pdev"]
+        )
+        n_devices = len(states)
+        calls = 0
+        real = cs._apply_ne_override
+
+        def _counting(d, mode):
+            nonlocal calls
+            calls += 1
+            return real(d, mode)
+
+        with patch.object(cs, "_apply_ne_override", side_effect=_counting):
+            summary._attrs_cache_key = None  # force a fresh build, bypass memo
+            summary.extra_state_attributes
+        # One override pass over the device set — not ~18x. Allow a small margin
+        # for the merged-map build (_device_map_of also applies the override once
+        # per device for the deduped totals); the hoisted per-group breakdown adds
+        # exactly n_devices more, so total stays O(N), never O(18*N).
+        assert calls <= n_devices * 4, (
+            f"override applied {calls}x for {n_devices} devices — expected O(N), "
+            "the per-predicate re-apply (~18*N) regressed back"
+        )
+
     def test_unsuppressed_member_wins_over_suppressed(self, mock_hass):
         # Same device-key: a SUPPRESSED offline entity (higher raw severity) must NOT
         # become the representative and mask an unsuppressed stale sibling. The

@@ -881,13 +881,38 @@ class CombinedGroupSensor(CombinedSensorBase):
             # the overridden is_non_essential rather than the raw coordinator flag.
             ne_mode = self._ne_overrides.get(coord.entry.entry_id, NE_OVERRIDE_KEEP)
 
-            def _g(pred, c=coord, m=ne_mode) -> list[str]:
-                return [
-                    d.entity_id
-                    for d in c.representative_states_matching(
-                        lambda d, _p=pred, _m=m: _p(_apply_ne_override(d, _m))
-                    )
-                ]
+            # Hoist: build the override-adjusted device list ONCE per group, then
+            # run every category predicate as a plain filter over it. The old _g
+            # re-entered representative_states_matching per predicate, re-walking
+            # device_states AND re-applying _apply_ne_override ~18x (2.2M override
+            # calls in prod). _collapsed_map is already memoized per tick, so the
+            # only redundant work was the scan + override — collapsed here to one
+            # pass. Insertion order preserved (device_states is ordered) because
+            # first-match-per-device identity depends on it.
+            rep_of = coord.collapsed_map()
+            overridden = [
+                (eid, _apply_ne_override(d_raw, ne_mode))
+                for eid, d_raw in coord.device_states.items()
+            ]
+
+            def _g(pred, _rows=overridden, _rep=rep_of) -> list[str]:
+                # Reproduce _representatives_matching EXACTLY: one representative
+                # row_key per device whose first matching member satisfies pred,
+                # in insertion order. Each predicate dedups independently (its own
+                # seen set) so a device can appear in offline AND stale under
+                # DIFFERENT member ids — the per-category first-match identity
+                # documented at coordinator.py _representatives_matching.
+                seen_device: set[str] = set()
+                result: list[str] = []
+                for eid, d in _rows:
+                    if not pred(d):
+                        continue
+                    device = _rep.get(eid, eid)
+                    if device in seen_device:
+                        continue
+                    seen_device.add(device)
+                    result.append(eid)
+                return result
 
             g_non_essential = len(_g(lambda d: d.is_non_essential))
             g_total = len(_g(lambda d: not d.is_non_essential))

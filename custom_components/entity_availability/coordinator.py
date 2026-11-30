@@ -1895,6 +1895,17 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
             for eid in self._representatives_matching(predicate)
         ]
 
+    def collapsed_map(self) -> dict[str, str]:
+        """Return the memoized {entity_id -> representative} map (public accessor).
+
+        Thin wrapper over the per-tick-memoized ``_collapsed_map`` so callers that
+        run many predicates over one device set (e.g. the combined group-breakdown
+        build) can resolve the collapse ONCE and dedup per category themselves,
+        instead of re-entering ``representative_states_matching`` per predicate.
+        Identity map when collapse is inactive.
+        """
+        return self._collapsed_map()
+
     def collapsed_entities(self) -> list[str]:
         """Return monitored entities collapsed to one representative per device-key.
 
