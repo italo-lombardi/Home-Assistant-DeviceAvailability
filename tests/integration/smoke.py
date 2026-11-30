@@ -2942,7 +2942,7 @@ def _run_all_passes():
     #    the NE tier, the collapse fixture, and battery-level, which own passes.
     pass1_ecs = {
         n
-        for n in list(range(1, 93)) + [113, 114, 139, 140, 141, 142, 145, 146, 153]
+        for n in list(range(1, 93)) + [113, 114, 139, 140, 141, 142, 145, 146, 153, 154]
         if n not in ne_ecs
         and n not in collapse_ecs
         and n not in battery_level_ecs
@@ -9346,6 +9346,244 @@ for e in cfg['data']['entries']:
                         f"offline_count={oc.get('state')!r} "
                         f"summary.offline={summary_offline}",
                     )
+
+    # ------------------------------------------------------------------
+    # EC154: deletion-time prune (#161) — deleting a member GROUP strips its id
+    # (and its NE override, in lockstep) from every combined group that
+    # referenced it. Self-contained: creates its own throwaway G1/G2 + combined,
+    # never touches shared fixtures; finally-teardown kills the combined FIRST
+    # then the groups (so teardown can't trigger the very prune under test).
+    # ------------------------------------------------------------------
+    if ec_enabled(154):
+        print(
+            "\n=== EC154: deleting a member group prunes it from the combined ===",
+            flush=True,
+        )
+        ec154_g1 = ec154_g2 = ec154_c = None
+        try:
+            reals = pick_real_entities(2)
+            if len(reals) < 2:
+                print(
+                    "  EC154: SKIP — need 2 real entities to build throwaway groups",
+                    flush=True,
+                )
+            else:
+
+                def _mk_group(gname, ent):
+                    r = api(
+                        "POST",
+                        "/api/config/config_entries/flow",
+                        {"handler": "entity_availability"},
+                    )
+                    f = r["flow_id"]
+                    api(
+                        "POST",
+                        f"/api/config/config_entries/flow/{f}",
+                        {"entry_type": "group"},
+                    )
+                    api(
+                        "POST",
+                        f"/api/config/config_entries/flow/{f}",
+                        {"group_name": gname, "entities": [ent]},
+                    )
+                    api(
+                        "POST",
+                        f"/api/config/config_entries/flow/{f}",
+                        {
+                            "bad_states": ["unavailable", "unknown"],
+                            "cooldown": 0,
+                            "staleness_threshold": 0,
+                            "staleness_use_last_updated": False,
+                        },
+                    )
+                    rr = api(
+                        "POST",
+                        f"/api/config/config_entries/flow/{f}",
+                        {
+                            "battery_threshold": 0,
+                            "signal_enabled": False,
+                            "availability_windows": ["today"],
+                        },
+                    )
+                    if rr.get("type") != "create_entry":
+                        api("DELETE", f"/api/config/config_entries/flow/{f}")
+                        return None
+                    return rr["result"]["entry_id"]
+
+                ec154_g1 = _mk_group(_FIX_PREFIX + "EC154 G1", reals[0])
+                ec154_g2 = _mk_group(_FIX_PREFIX + "EC154 G2", reals[1])
+                if not (ec154_g1 and ec154_g2):
+                    print("  EC154: SKIP — throwaway group create failed", flush=True)
+                else:
+                    # The combined flow only lists member groups whose config entry
+                    # is state==LOADED (config_flow.async_step_combined). A freshly
+                    # created group needs a reload tick to get there — poll until both
+                    # throwaway groups are LOADED before opening the combined flow,
+                    # else they're silently absent from the selector and the combined
+                    # persists combined_groups=[] (the EC154 false-fail we hit).
+                    def _state_of(eid):
+                        for e in api("GET", "/api/config/config_entries/entry"):
+                            if e.get("entry_id") == eid:
+                                return e.get("state")
+                        return None
+
+                    deadline = time.time() + 10
+                    while time.time() < deadline:
+                        if (
+                            _state_of(ec154_g1) == "loaded"
+                            and _state_of(ec154_g2) == "loaded"
+                        ):
+                            break
+                        time.sleep(0.3)
+
+                    # combined over [G1, G2], G1 overridden non-essential (lockstep probe)
+                    r = api(
+                        "POST",
+                        "/api/config/config_entries/flow",
+                        {"handler": "entity_availability"},
+                    )
+                    f = r["flow_id"]
+                    r_u = api(
+                        "POST",
+                        f"/api/config/config_entries/flow/{f}",
+                        {"entry_type": "combined_group"},
+                    )
+                    tmap = json.loads(
+                        r_u.get("description_placeholders", {}).get(
+                            "eid_title_map", "{}"
+                        )
+                    )
+                    title_of = {eid: t for eid, t in tmap.items()}
+                    # Both throwaway groups MUST be offered by the flow. If either is
+                    # missing the submit can't include it → combined_groups=[] → a
+                    # false fail that masks the prune under test. FAIL loud here.
+                    if ec154_g1 not in title_of or ec154_g2 not in title_of:
+                        api("DELETE", f"/api/config/config_entries/flow/{f}")
+                        chk(
+                            "EC154 both throwaway groups offered by combined flow",
+                            (ec154_g1 in title_of, ec154_g2 in title_of),
+                            (True, True),
+                            f"g1_in={ec154_g1 in title_of} g2_in={ec154_g2 in title_of} "
+                            f"offered={sorted(title_of)}",
+                        )
+                        r_c = {"type": "aborted"}
+                    else:
+                        submit = {"combined_name": _FIX_PREFIX + "EC154 Combined"}
+                        submit[title_of[ec154_g1]] = "all_non_essential"
+                        submit[title_of[ec154_g2]] = "keep"
+                        r_c = api(
+                            "POST", f"/api/config/config_entries/flow/{f}", submit
+                        )
+                    if r_c.get("type") != "create_entry":
+                        if r_c.get("type") != "aborted":
+                            # flow still open (create genuinely failed) — close it.
+                            # ("aborted" means we already deleted it above.)
+                            api("DELETE", f"/api/config/config_entries/flow/{f}")
+                        # combined-create is the plumbing under test — a failure here
+                        # is a regression, FAIL loud (not SKIP, which would mask it).
+                        chk(
+                            "EC154 combined over 2 throwaway groups created",
+                            r_c.get("type"),
+                            "create_entry",
+                            f"flow result={r_c.get('type')} step={r_c.get('step_id')}",
+                        )
+                    else:
+                        ec154_c = r_c["result"]["entry_id"]
+
+                        # NOTE: /api/config/config_entries/entry does NOT expose the
+                        # entry `data` (only metadata: title/state/entry_id/…), so
+                        # neither combined_groups NOR combined_groups_overrides can be
+                        # read via REST — both live only in entry["data"]. Read them
+                        # from .storage/core.config_entries like every other EC does
+                        # (smoke.py:733/975 and the loaders at 685/727/971/1636/2658).
+                        # Do NOT reintroduce a REST data-read here — it silently yields
+                        # {} → [] / None and false-fails the prune assertions.
+                        # The storage write is debounced (~1s after create/update), so
+                        # poll.
+                        _CE_STORAGE = (
+                            "/workspaces/home-assistant-core/config/"
+                            ".storage/core.config_entries"
+                        )
+
+                        def _c_data():
+                            try:
+                                cfg = json.load(open(_CE_STORAGE))
+                            except (OSError, ValueError):
+                                return {}
+                            for e in cfg.get("data", {}).get("entries", []):
+                                if e.get("entry_id") == ec154_c:
+                                    return e.get("data", {})
+                            return {}
+
+                        # wait for the debounced create write to land the members
+                        _d0_deadline = time.time() + 5
+                        d0 = _c_data()
+                        while (
+                            time.time() < _d0_deadline
+                            and ec154_g1 not in d0.get("combined_groups", [])
+                        ):
+                            time.sleep(0.3)
+                            d0 = _c_data()
+                        chk(
+                            "EC154 combined lists both members pre-delete",
+                            sorted(d0.get("combined_groups", [])),
+                            sorted([ec154_g1, ec154_g2]),
+                        )
+                        chk(
+                            "EC154 G1 override present pre-delete",
+                            d0.get("combined_groups_overrides", {}).get(ec154_g1),
+                            "all_non_essential",
+                        )
+                        # delete G1 → deletion-time prune should strip it from C
+                        api("DELETE", f"/api/config/config_entries/entry/{ec154_g1}")
+                        ec154_g1_removed = True
+                        # POLL (async prune write, separate HTTP read) — bounded, fail-loud
+                        deadline = time.time() + 5
+                        members = d0.get("combined_groups", [])
+                        overrides = d0.get("combined_groups_overrides", {})
+                        while time.time() < deadline:
+                            dn = _c_data()
+                            members = dn.get("combined_groups", [])
+                            overrides = dn.get("combined_groups_overrides", {})
+                            if ec154_g1 not in members:
+                                break
+                            time.sleep(0.3)
+                        # Guard the false-green hole: a vanished combined → members=[]
+                        # → "G1 not in []" would pass spuriously. Assert the combined
+                        # still resolves with content before trusting the prune.
+                        chk(
+                            "EC154 combined still present after member delete",
+                            bool(members),
+                            True,
+                            f"combined_groups={members} (combined may have vanished)",
+                        )
+                        chk(
+                            "EC154 deleted member pruned from combined_groups",
+                            ec154_g1 not in members,
+                            True,
+                            f"combined_groups still={members} (G1={ec154_g1})",
+                        )
+                        chk(
+                            "EC154 surviving member retained",
+                            ec154_g2 in members,
+                            True,
+                            f"combined_groups={members}",
+                        )
+                        chk(
+                            "EC154 deleted member's override dropped (lockstep)",
+                            ec154_g1 not in overrides,
+                            True,
+                            f"overrides still={overrides}",
+                        )
+        finally:
+            # teardown: combined FIRST (so deleting G2 can't trigger the prune path),
+            # then the groups. G1 already deleted in the happy path.
+            if ec154_c:
+                api("DELETE", f"/api/config/config_entries/entry/{ec154_c}")
+            if ec154_g2:
+                api("DELETE", f"/api/config/config_entries/entry/{ec154_g2}")
+            if ec154_g1 and not locals().get("ec154_g1_removed"):
+                api("DELETE", f"/api/config/config_entries/entry/{ec154_g1}")
 
     # ------------------------------------------------------------------
     # EC125: async_remove_entry — storage file deleted when entry is removed
