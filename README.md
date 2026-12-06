@@ -843,27 +843,43 @@ sensors**. It ships in the same bundle as the main card — no extra install.
 ```yaml
 type: custom:entity-availability-reliability-card
 group: ikea_parasoll          # the group slug (sensor.entity_availability_<slug>_...)
-title: IKEA Parasoll          # optional, defaults to "Reliability"
+title: IKEA Parasoll          # optional, defaults to "<Group Name> Reliability"
 sort_by: status               # status (most failures first) | name_asc | name_desc |
                               #   offline_asc | offline_desc | mtbf_asc | mtbf_desc |
                               #   mttr_asc | mttr_desc
+entity_detail: off            # off | tooltip (on hover) | inline (always visible)
 window_columns: [today, 7d]   # optional; which availability windows to show as columns
                               #   (default: all the group has configured). Toggle per
                               #   window in the visual editor.
+show_offline_events: true     # show/hide the Events column (default true)
+show_mtbf: true               # show/hide the MTBF column (default true)
+show_mttr: true               # show/hide the MTTR column (default true)
+show_suppress_toggle: false   # per-row suppress/unsuppress bell (default false)
+show_actions: false           # group action footer: Suppress All / Offline / Unsuppress (default false)
 show_availability_colors: true  # optional, color the availability cells (default true)
 availability_thresholds: { high: 99, mid: 95 }     # shared with the main card
 availability_colors: { high: "#4caf50", mid: "#ff9800", low: "#f44336" }
 ```
 
-Columns, in order: **Sensor | one per shown availability window | Offline events | MTBF | MTTR**.
+Columns, in order: **Entity | one per shown availability window | Events | MTBF | MTTR | (suppress bell)**.
 
 | Column | Source |
 |--------|--------|
-| Sensor | `display_names` (device/entity friendly name) |
+| Entity | `display_names` (device/entity friendly name), with a status dot + non-essential icon |
 | *(one per shown window)* | `reliability[entity].availability[window]` |
-| Offline events | `reliability[entity].offline_events` |
+| Events | `reliability[entity].offline_events` |
 | MTBF | `reliability[entity].mtbf_hours` |
 | MTTR | `reliability[entity].mttr_minutes` |
+
+Each row is **clickable** (opens the entity's more-info dialog) and supports the same
+`entity_detail` hover-tooltip / inline detail as the main card. The header shows a
+status icon + an "N Offline" / "All OK" summary, matching the main card.
+
+> **Freshness:** MTBF, MTTR and availability figures refresh when a device's
+> offline-event count changes (next outage or recovery), not on every background
+> tick — a value can briefly lag on a very quiet group. This avoids redundant
+> history writes and is expected; don't treat `reliability.mtbf_hours` as
+> tick-fresh in a template.
 
 Rows sort the same way as the main card (`sort_by`), with non-essential entities
 always after essential. Availability cells use the same High≥ / Mid≥ / Low-below
@@ -871,7 +887,9 @@ threshold and color controls as the main card — the editor exposes the same bl
 and the `availability_thresholds` / `availability_colors` keys are shared, so a
 dashboard using both cards can keep one consistent scheme. The visual editor shows
 one checkbox per configured availability window (only when the group has windows)
-to show or hide that column.
+to show or hide that column, switches to show/hide the Events / MTBF / MTTR columns
+(with a one-line explanation of each metric), and toggles for the per-row suppress
+bell and the group action footer.
 
 Device-collapsed rows expand to one sub-row per member entity. Non-essential
 entities are excluded (same rule as the MTBF/MTTR sensors); suppressed entities
