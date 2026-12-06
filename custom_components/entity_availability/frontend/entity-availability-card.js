@@ -2846,9 +2846,9 @@ class EntityAvailabilityReliabilityCard extends EntityAvailabilityCardBase {
       EntityAvailabilityCardBase.styles,
       css`
       .rel-wrap { padding: 8px 12px 12px; }
-      .rel-table { width: 100%; border-collapse: collapse; font-size: 0.9em; table-layout: fixed; }
+      .rel-table { width: 100%; border-collapse: collapse; font-size: 0.9em; }
       .rel-table th, .rel-table td { padding: 4px 8px; text-align: left; border-bottom: 1px solid var(--divider-color, #e0e0e0); }
-      .rel-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; width: 1%; }
+      .rel-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
       .rel-name { overflow-wrap: anywhere; word-break: break-word; }
       .rel-name-cell { display: inline-flex; align-items: center; gap: 8px; }
       .rel-row { cursor: pointer; }
