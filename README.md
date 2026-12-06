@@ -103,7 +103,6 @@ After this step the wizard continues through the **same** monitoring, battery, a
 
 > **Note on history:** when an entity loses the label and leaves the group, its availability history is pruned on the next save — the same as removing an entity from a static group. Re-adding the label starts its history fresh.
 
-<!-- screenshot TODO: label-group config step -->
 ![Step 2c: Create Label Group](assets/01c_create_label_group.png)
 
 
@@ -856,6 +855,7 @@ show_mtbf: true               # show/hide the MTBF column (default true)
 show_mttr: true               # show/hide the MTTR column (default true)
 show_suppress_toggle: false   # per-row suppress/unsuppress bell (default false)
 show_actions: false           # group action footer: Suppress All / Offline / Unsuppress (default false)
+show_non_essential: false     # list non-essential entities in a separate section (default false)
 show_availability_colors: true  # optional, color the availability cells (default true)
 availability_thresholds: { high: 99, mid: 95 }     # shared with the main card
 availability_colors: { high: "#4caf50", mid: "#ff9800", low: "#f44336" }
@@ -868,8 +868,10 @@ Columns, in order: **Entity | one per shown availability window | Events | MTBF 
 | Entity | `display_names` (device/entity friendly name), with a status dot + non-essential icon |
 | *(one per shown window)* | `reliability[entity].availability[window]` |
 | Events | `reliability[entity].offline_events` |
-| MTBF | `reliability[entity].mtbf_hours` |
-| MTTR | `reliability[entity].mttr_minutes` |
+| MTBF | `reliability[entity].mtbf_hours` (shown rescaled — hours roll up to days) |
+| MTTR | `reliability[entity].mttr_minutes` (shown rescaled — minutes roll up to hours, then days) |
+
+By default the table lists only **essential** entities (matching the MTBF/MTTR sensors). Set `show_non_essential: true` to list the group's non-essential entities in their own section below. MTBF/MTTR display units auto-scale for readability (e.g. `317.7 min` shows as `5.3 h`, `283.1 h` as `11.8 d`) — the underlying attribute values are unchanged.
 
 Each row is **clickable** (opens the entity's more-info dialog) and supports the same
 `entity_detail` hover-tooltip / inline detail as the main card. The header shows a
@@ -900,7 +902,6 @@ are included. Single groups only for now — combined groups are planned.
 > tick — so a value can briefly lag its live reading on a very quiet group. This
 > keeps the integration from writing redundant history and is expected.
 
-<!-- screenshot TODO: reliability table card -->
 ![Reliability Table Card](assets/14_reliability_table_card.png)
 
 ---

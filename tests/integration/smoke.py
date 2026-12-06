@@ -2923,7 +2923,8 @@ def _run_all_passes():
         115,
         116,
         136,
-    }  # EC25-42 + NE all_offline + EC136 stale relay → pass 2
+        156,
+    }  # EC25-42 + NE all_offline + EC136 stale relay + EC156 NE-reliability → pass 2
     collapse_ecs = {86, 87, 88, 89, 117}  # → pass 3
     # battery-LEVEL ECs need a NUMERIC mapped battery (drive-to-value), not just
     # any essential mapped battery — route them to a numeric-battery group. The
@@ -2948,7 +2949,7 @@ def _run_all_passes():
     pass1_ecs = {
         n
         for n in list(range(1, 93))
-        + [113, 114, 139, 140, 141, 142, 145, 146, 153, 154, 155, 156]
+        + [113, 114, 139, 140, 141, 142, 145, 146, 153, 154, 155]
         if n not in ne_ecs
         and n not in collapse_ecs
         and n not in battery_level_ecs
@@ -5377,7 +5378,7 @@ for e in cfg['data']['entries']:
             "\n=== EC156: group_summary reliability_non_essential partition ===",
             flush=True,
         )
-        attrs = gs(f"{prefix}_group_summary").get("attributes", {})
+        attrs = (gs_safe(f"{prefix}_group_summary") or {}).get("attributes", {})
         rel = attrs.get("reliability")
         ne = attrs.get("reliability_non_essential")
         chk("EC156 reliability_non_essential attr present", ne is not None, True)
@@ -5415,6 +5416,20 @@ for e in cfg['data']['entries']:
                     True,
                     f"keys={sorted(entry.keys())}",
                 )
+            # Partition both directions: this EC runs in the NE-tier pass, so the
+            # NE map must be POPULATED (a vacuous empty-NE pass would be false
+            # coverage), and no essential-map key may be a non-essential entity.
+            chk(
+                "EC156 NE map populated (NE-tier pass has non-essential members)",
+                len(ne_keys) > 0,
+                True,
+            )
+            chk(
+                "EC156 essential-map keys are NOT non-essential",
+                rel_keys.isdisjoint(ne_list),
+                True,
+                f"leak={list(rel_keys & ne_list)[:5]}",
+            )
 
     # ------------------------------------------------------------------
     if ec_enabled(59) and battery_entity and battery_sensor:
