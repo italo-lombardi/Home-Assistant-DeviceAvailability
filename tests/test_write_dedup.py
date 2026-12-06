@@ -796,6 +796,19 @@ async def test_dedup_sensor_remove_resets_cache(mock_coordinator) -> None:
     assert sensor._ea_last_available is _UNSET
 
 
+def test_group_summary_reset_cache_drops_attrs_memo(mock_coordinator) -> None:
+    """GroupSummarySensor._ea_reset_cache also drops the attrs memo so a re-added
+    instance never serves the stale pre-removal dict (mirrors CombinedGroupSensor).
+    """
+    sensor = GroupSummarySensor(mock_coordinator, "Test Group", "test_group", "eid")
+    sensor._attrs_cache_key = 7
+    sensor._attrs_cache = {"stale": True}
+    sensor._ea_reset_cache()
+    assert sensor._attrs_cache_key is None
+    assert sensor._attrs_cache is None
+    assert sensor._ea_last_value is _UNSET
+
+
 @pytest.mark.asyncio
 async def test_dedup_binary_sensor_remove_resets_cache(mock_coordinator) -> None:
     """`async_will_remove_from_hass` clears the cache for the binary sensor."""

@@ -1116,6 +1116,18 @@ class GroupSummarySensor(DedupCoordinatorSensor):
         relsig = tuple(sorted((eid, r["offline_events"]) for eid, r in rel.items()))
         return {**stored, "_ea_relsig": relsig}
 
+    def _ea_reset_cache(self) -> None:
+        """Also drop the attrs memo so a re-added instance rebuilds from scratch.
+
+        Mirrors CombinedGroupSensor: the base reset clears only the dedup triple,
+        leaving the memo populated — on a remove+re-add within one tick (reload) an
+        external attrs read before the first coordinator update could otherwise
+        serve the stale pre-removal dict.
+        """
+        super()._ea_reset_cache()
+        self._attrs_cache_key = None
+        self._attrs_cache = None
+
     def __init__(
         self,
         coordinator: EntityAvailabilityCoordinator,
