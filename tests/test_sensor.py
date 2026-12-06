@@ -923,6 +923,80 @@ class TestGroupSummarySensor:
         assert "binary_sensor.device_a" not in rel  # non-essential excluded
         assert "binary_sensor.device_c" in rel  # suppressed included
 
+    def test_reliability_non_essential_attr_partitions_tiers(
+        self, mock_coordinator, mock_hass
+    ):
+        """reliability_non_essential holds exactly the NE entities; the two maps
+        partition monitored_entities with no overlap; d-is-None goes essential."""
+        mock_coordinator._device_states[
+            "binary_sensor.device_a"
+        ].is_non_essential = True
+        # device_c has no DeviceState → treated as essential (matches MTBF loop).
+        del mock_coordinator._device_states["binary_sensor.device_c"]
+        sensor = GroupSummarySensor(
+            mock_coordinator, "Test Group", "test_group", "test_entry_id"
+        )
+        sensor.hass = mock_hass
+        attrs = sensor.extra_state_attributes
+        rel = attrs["reliability"]
+        ne = attrs["reliability_non_essential"]
+        assert set(ne.keys()) == {"binary_sensor.device_a"}
+        assert "binary_sensor.device_a" not in rel
+        assert "binary_sensor.device_c" in rel  # d is None → essential
+        # No entity appears in both maps.
+        assert set(rel.keys()).isdisjoint(ne.keys())
+        # Union == all monitored entities.
+        assert set(rel) | set(ne) == set(mock_coordinator.monitored_entities)
+        # Same entry shape as the essential map.
+        for entry in ne.values():
+            assert set(entry.keys()) == {
+                "offline_events",
+                "mtbf_hours",
+                "mttr_minutes",
+                "availability",
+            }
+
+    def test_reliability_non_essential_unrecorded(self):
+        """NE reliability map must be unrecorded (write-amp guard)."""
+        assert "reliability_non_essential" in GroupSummarySensor._unrecorded_attributes
+
+    def test_reliability_non_essential_values_match_reliability_stats(
+        self, mock_coordinator, mock_hass
+    ):
+        """NE entries equal coordinator.reliability_stats, same as the essential map."""
+        from datetime import datetime, timezone
+
+        mock_coordinator._device_states[
+            "binary_sensor.device_a"
+        ].is_non_essential = True
+        sensor = GroupSummarySensor(
+            mock_coordinator, "Test Group", "test_group", "test_entry_id"
+        )
+        sensor.hass = mock_hass
+        ne = sensor.extra_state_attributes["reliability_non_essential"]
+        now = datetime.now(timezone.utc)
+        assert "binary_sensor.device_a" in ne
+        for eid, entry in ne.items():
+            stats = mock_coordinator.reliability_stats(eid, now)
+            assert entry["offline_events"] == stats["offline_events"]
+            assert entry["mtbf_hours"] == stats["mtbf_hours"]
+            assert entry["mttr_minutes"] == stats["mttr_minutes"]
+
+    def test_reliability_essential_map_unchanged_when_no_ne(
+        self, mock_coordinator, mock_hass
+    ):
+        """With zero NE entities, reliability == all monitored, NE map empty
+        (regression: the partition refactor didn't change the essential output)."""
+        sensor = GroupSummarySensor(
+            mock_coordinator, "Test Group", "test_group", "test_entry_id"
+        )
+        sensor.hass = mock_hass
+        attrs = sensor.extra_state_attributes
+        assert attrs["reliability_non_essential"] == {}
+        assert set(attrs["reliability"].keys()) == set(
+            mock_coordinator.monitored_entities
+        )
+
     def test_reliability_values_match_reliability_stats(
         self, mock_coordinator, mock_hass
     ):

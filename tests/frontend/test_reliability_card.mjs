@@ -134,4 +134,13 @@ test("_REL_FMT formats nulls and units", () => {
   assert.equal(fmt.minutes(5), "5.0 min");
   assert.equal(fmt.count(null), "—");
   assert.equal(fmt.count(3), "3");
+  // Unit auto-scaling: MTBF hours roll up to days at >= 48h.
+  assert.equal(fmt.hours(47.9), "47.9 h");
+  assert.equal(fmt.hours(48), "2.0 d");
+  assert.equal(fmt.hours(283.1), "11.8 d");
+  // MTTR minutes roll up to h at >= 60, to d at >= 1440.
+  assert.equal(fmt.minutes(59.9), "59.9 min");
+  assert.equal(fmt.minutes(60), "1.0 h");
+  assert.equal(fmt.minutes(317.7), "5.3 h");
+  assert.equal(fmt.minutes(1440), "1.0 d");
 });
