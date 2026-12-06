@@ -901,7 +901,7 @@ are included. Single groups only for now — combined groups are planned.
 > keeps the integration from writing redundant history and is expected.
 
 <!-- screenshot TODO: reliability table card -->
-![Reliability Table Card](assets/13_reliability_table_card.png)
+![Reliability Table Card](assets/14_reliability_table_card.png)
 
 ---
 

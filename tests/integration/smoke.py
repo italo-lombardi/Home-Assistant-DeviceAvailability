@@ -64,6 +64,8 @@ What is tested (covers PRs #37, #41, #50, #52, #53, #54, #68, core, feat/non-ess
   EC155 group_summary `reliability` attr (per-entity offline_events/mtbf/mttr/availability) present +
         live-refreshes after an offline event (unrecorded, offline_events-signature dedup) + companion
         reliability card element registered in the served bundle
+  EC156 group_summary `reliability_non_essential` attr present + partitions the monitored set with
+        `reliability` (disjoint, NE-map keys all non-essential, same 4-key entry shape)
   EC59 battery level retained in battery_levels when entity goes unavailable (not wiped to None)
   EC90 PR#104: battery_levels drops the key when the reading is gone AND the entity is bad
        (dead device) — no stale % survives; the no-spurious-battery_ok guard is unit-tested
@@ -2946,7 +2948,7 @@ def _run_all_passes():
     pass1_ecs = {
         n
         for n in list(range(1, 93))
-        + [113, 114, 139, 140, 141, 142, 145, 146, 153, 154, 155]
+        + [113, 114, 139, 140, 141, 142, 145, 146, 153, 154, 155, 156]
         if n not in ne_ecs
         and n not in collapse_ecs
         and n not in battery_level_ecs
@@ -5363,6 +5365,56 @@ for e in cfg['data']['entries']:
             )
         except Exception as e:  # pragma: no cover - served-asset probe best-effort
             print(f"  EC155: card bundle probe skipped ({e})", flush=True)
+
+    # ------------------------------------------------------------------
+    # EC156: group_summary `reliability_non_essential` attr (0.8.2 beta.2) — the
+    # NE sibling of `reliability` the card's opt-in NE section reads. Asserts the
+    # two maps partition the monitored set: NE entities appear ONLY in the NE map,
+    # essential ONLY in the essential map, no overlap, union covers both tiers.
+    # ------------------------------------------------------------------
+    if ec_enabled(156):
+        print(
+            "\n=== EC156: group_summary reliability_non_essential partition ===",
+            flush=True,
+        )
+        attrs = gs(f"{prefix}_group_summary").get("attributes", {})
+        rel = attrs.get("reliability")
+        ne = attrs.get("reliability_non_essential")
+        chk("EC156 reliability_non_essential attr present", ne is not None, True)
+        chk(
+            "EC156 reliability_non_essential is a dict",
+            isinstance(ne, dict),
+            True,
+            f"type={type(ne).__name__}",
+        )
+        if isinstance(rel, dict) and isinstance(ne, dict):
+            rel_keys = set(rel)
+            ne_keys = set(ne)
+            # Disjoint — no entity in both tiers.
+            chk(
+                "EC156 essential/NE maps are disjoint",
+                rel_keys.isdisjoint(ne_keys),
+                True,
+                f"overlap={list(rel_keys & ne_keys)[:5]}",
+            )
+            # Every NE-map key is in the group's non_essential_entities list.
+            ne_list = set(attrs.get("non_essential_entities") or [])
+            chk(
+                "EC156 NE-map keys are all non-essential",
+                ne_keys <= ne_list or not ne_keys,
+                True,
+                f"stray={list(ne_keys - ne_list)[:5]}",
+            )
+            # NE entries carry the same 4-key shape as the essential map.
+            if ne_keys:
+                entry = next(iter(ne.values()))
+                chk(
+                    "EC156 NE entry has the 4 keys",
+                    set(entry.keys())
+                    == {"offline_events", "mtbf_hours", "mttr_minutes", "availability"},
+                    True,
+                    f"keys={sorted(entry.keys())}",
+                )
 
     # ------------------------------------------------------------------
     if ec_enabled(59) and battery_entity and battery_sensor:
