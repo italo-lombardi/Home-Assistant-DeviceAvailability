@@ -739,6 +739,35 @@ def test_group_summary_reliability_drift_does_not_defeat_dedup(
     )
 
 
+def test_group_summary_ne_drift_does_not_defeat_dedup(
+    mock_coordinator, mock_hass
+) -> None:
+    """Same drift guard with a NON-essential entity present: the NE map's
+    drifting mtbf/availability must stay out of _ea_relsig_ne too.
+    """
+    mock_coordinator._device_states["binary_sensor.device_a"].is_non_essential = True
+    sensor = GroupSummarySensor(mock_coordinator, "Test Group", "test_group", "eid")
+    sensor.hass = mock_hass
+    storage = mock_coordinator.availability_storage
+    tick = {"n": 0}
+
+    def _drifting(_eid, _window, _now):
+        return (99.0 + tick["n"] * 0.37, 100.0 + tick["n"])
+
+    with (
+        patch.object(storage, "availability_components", side_effect=_drifting),
+        patch.object(sensor, "async_write_ha_state") as write,
+    ):
+        for i in range(500):
+            tick["n"] = i
+            mock_coordinator._collapse_generation += 1
+            sensor._handle_coordinator_update()
+
+    assert write.call_count < 5, (
+        f"NE drift defeated dedup: {write.call_count}/500 writes"
+    )
+
+
 def test_group_summary_offline_event_triggers_write(
     mock_coordinator, mock_hass
 ) -> None:
@@ -752,6 +781,27 @@ def test_group_summary_offline_event_triggers_write(
         sensor._handle_coordinator_update()  # unchanged → skip
         assert write.call_count == 1
         # A real offline event increments the raw counter the signature reads.
+        mock_coordinator._device_states[
+            "binary_sensor.device_a"
+        ].offline_event_count += 1
+        sensor._handle_coordinator_update()
+    assert write.call_count == 2
+
+
+def test_group_summary_ne_offline_event_triggers_write(
+    mock_coordinator, mock_hass
+) -> None:
+    """A new offline event on a NON-ESSENTIAL entity flips the _ea_relsig_ne
+    signature → a write, so the live reliability_non_essential map refreshes too.
+    """
+    mock_coordinator._device_states["binary_sensor.device_a"].is_non_essential = True
+    sensor = GroupSummarySensor(mock_coordinator, "Test Group", "test_group", "eid")
+    sensor.hass = mock_hass
+    with patch.object(sensor, "async_write_ha_state") as write:
+        sensor._handle_coordinator_update()  # first publish
+        sensor._handle_coordinator_update()  # unchanged → skip
+        assert write.call_count == 1
+        # Outage on the NE entity bumps its counter — must still force a write.
         mock_coordinator._device_states[
             "binary_sensor.device_a"
         ].offline_event_count += 1

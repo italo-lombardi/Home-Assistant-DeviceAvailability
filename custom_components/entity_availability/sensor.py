@@ -1086,6 +1086,7 @@ class GroupSummarySensor(DedupCoordinatorSensor):
             # signature is folded back in via _ea_dedup_attrs so a real outage
             # still triggers a write without per-tick amplification. Added 0.8.2.
             "reliability",
+            "reliability_non_essential",
         }
     )
 
@@ -1112,9 +1113,20 @@ class GroupSummarySensor(DedupCoordinatorSensor):
         stored = super()._ea_dedup_attrs()
         # GroupSummarySensor.extra_state_attributes always returns a populated dict,
         # so super() (which passes non-dicts straight through) returns a dict here.
-        rel = (self.extra_state_attributes or {}).get("reliability") or {}
-        relsig = tuple(sorted((eid, r["offline_events"]) for eid, r in rel.items()))
-        return {**stored, "_ea_relsig": relsig}
+        attrs = self.extra_state_attributes or {}
+
+        def _relsig(key: str) -> tuple:
+            m = attrs.get(key) or {}
+            return tuple(sorted((eid, r["offline_events"]) for eid, r in m.items()))
+
+        # Fold both the essential and non-essential offline_events signatures in,
+        # so a new outage on either tier triggers a write and refreshes the live
+        # map the card reads. Drifting mtbf/mttr/availability stay out (see above).
+        return {
+            **stored,
+            "_ea_relsig": _relsig("reliability"),
+            "_ea_relsig_ne": _relsig("reliability_non_essential"),
+        }
 
     def _ea_reset_cache(self) -> None:
         """Also drop the attrs memo so a re-added instance rebuilds from scratch.
@@ -1154,11 +1166,12 @@ class GroupSummarySensor(DedupCoordinatorSensor):
         """Return the detailed group breakdown, memoized per collapse generation.
 
         The build is non-trivial (now includes the per-entity reliability loop:
-        reliability_stats + availability_components per essential entity), and HA
-        reads this property more than once per turn (the write-dedup compare, then
-        the actual state write). Cache on the collapse generation so one tick does
-        at most one build; _ea_dedup_attrs drops the key at the start of a dedup
-        turn so the compare and the following read always share a fresh build.
+        reliability_stats + availability_components per monitored entity, routed
+        into the essential and non-essential maps in one pass), and HA reads this
+        property more than once per turn (the write-dedup compare, then the actual
+        state write). Cache on the collapse generation so one tick does at most one
+        build; _ea_dedup_attrs drops the key at the start of a dedup turn so the
+        compare and the following read always share a fresh build.
         """
         gen = self.coordinator.collapse_generation
         if self._attrs_cache_key == gen and self._attrs_cache is not None:
@@ -1283,24 +1296,24 @@ class GroupSummarySensor(DedupCoordinatorSensor):
                 and not d.is_offline
             )
         )
-        # Per-entity reliability map for the companion reliability card. Same
-        # membership rule as the MTBF/MTTR sensors and AvailabilitySensor:
-        # exclude non-essential, include suppressed. Reuses the ungated
-        # coordinator.reliability_stats() + availability_components()/_pct so the
-        # numbers are identical to the dedicated sensors (no new computation).
+        # Per-entity reliability maps for the companion reliability card. Reuses
+        # the ungated coordinator.reliability_stats() + availability_components()/
+        # _pct so the numbers are identical to the dedicated sensors (no new
+        # computation). `reliability` holds ESSENTIAL entities (same membership as
+        # the MTBF/MTTR sensors: exclude non-essential, include suppressed).
+        # `reliability_non_essential` holds the NON-ESSENTIAL entities in the same
+        # shape, for the card's opt-in NE section — the data already exists
+        # (reliability_stats doesn't gate on NE); this is pure exposure.
         rel_now = datetime.now(timezone.utc)
         avail_now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
         windows = coord.entry.data.get(
             CONF_AVAILABILITY_WINDOWS, DEFAULT_AVAILABILITY_WINDOWS
         )
         avail_storage = coord.availability_storage
-        reliability: dict[str, dict[str, Any]] = {}
-        for eid in coord.monitored_entities:
-            d = states.get(eid)
-            if d and d.is_non_essential:
-                continue
+
+        def _rel_entry(eid: str) -> dict[str, Any]:
             stats = coord.reliability_stats(eid, rel_now)
-            reliability[eid] = {
+            return {
                 "offline_events": stats["offline_events"],
                 "mtbf_hours": stats["mtbf_hours"],
                 "mttr_minutes": stats["mttr_minutes"],
@@ -1311,6 +1324,15 @@ class GroupSummarySensor(DedupCoordinatorSensor):
                     for w in windows
                 },
             }
+
+        reliability: dict[str, dict[str, Any]] = {}
+        reliability_non_essential: dict[str, dict[str, Any]] = {}
+        for eid in coord.monitored_entities:
+            d = states.get(eid)
+            if d and d.is_non_essential:
+                reliability_non_essential[eid] = _rel_entry(eid)
+            else:
+                reliability[eid] = _rel_entry(eid)
         return {
             "entry_id": self.coordinator.entry.entry_id,
             "total_entities": total,
@@ -1340,6 +1362,7 @@ class GroupSummarySensor(DedupCoordinatorSensor):
             "entities_collapsed": collapsed,
             "row_members": self.coordinator.collapsed_member_map(),
             "reliability": reliability,
+            "reliability_non_essential": reliability_non_essential,
             "display_names": {
                 eid: _resolve_display_name(self.hass, eid, use_device_names)
                 for eid in self.coordinator.monitored_entities

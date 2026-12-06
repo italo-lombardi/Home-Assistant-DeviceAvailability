@@ -2615,8 +2615,21 @@ customElements.define("entity-availability-card-editor", EntityAvailabilityCardE
 
 const _REL_FMT = {
   pct: (v) => (v === null || v === undefined ? "—" : `${Number(v).toFixed(1)} %`),
-  hours: (v) => (v === null || v === undefined ? "—" : `${Number(v).toFixed(1)} h`),
-  minutes: (v) => (v === null || v === undefined ? "—" : `${Number(v).toFixed(1)} min`),
+  // MTBF is stored in hours: show h, roll up to days past ~2 days.
+  hours: (v) => {
+    if (v === null || v === undefined) return "—";
+    const h = Number(v);
+    if (h >= 48) return `${(h / 24).toFixed(1)} d`;
+    return `${h.toFixed(1)} h`;
+  },
+  // MTTR is stored in minutes: show min, roll up to h past an hour, d past a day.
+  minutes: (v) => {
+    if (v === null || v === undefined) return "—";
+    const m = Number(v);
+    if (m >= 1440) return `${(m / 1440).toFixed(1)} d`;
+    if (m >= 60) return `${(m / 60).toFixed(1)} h`;
+    return `${m.toFixed(1)} min`;
+  },
   count: (v) => (v === null || v === undefined ? "—" : String(v)),
 };
 
@@ -2630,24 +2643,35 @@ class EntityAvailabilityReliabilityCard extends EntityAvailabilityCardBase {
   }
 
   static getStubConfig(hass) {
-    const match = Object.keys(hass.states).find(
+    // Pick the SMALLEST group for the card-picker preview, so the stub never
+    // defaults to a 500-entity group and blows up the add-card dialog layout.
+    const summaries = Object.keys(hass.states).filter(
       (id) =>
         id.startsWith("sensor.entity_availability_") &&
         id.endsWith("_group_summary")
     );
+    let match = summaries[0];
+    let fewest = Infinity;
+    for (const id of summaries) {
+      const n = Number(hass.states[id]?.attributes?.total_entities ?? hass.states[id]?.state);
+      if (Number.isFinite(n) && n < fewest) {
+        fewest = n;
+        match = id;
+      }
+    }
     const group = match
       ? match
           .replace("sensor.entity_availability_", "")
           .replace("_group_summary", "")
       : "my_devices";
-    return { group, show_availability_colors: true, sort_by: "status", entity_detail: "off", show_offline_events: true, show_mtbf: true, show_mttr: true, show_suppress_toggle: false, show_actions: false };
+    return { group, window_columns: ["today"], show_availability_colors: true, sort_by: "status", entity_detail: "off", show_offline_events: true, show_mtbf: true, show_mttr: true, show_suppress_toggle: false, show_actions: false, show_non_essential: false };
   }
 
   setConfig(config) {
     if (!config.group) {
       throw new Error("You must define a 'group' in the card configuration.");
     }
-    this._config = { show_availability_colors: true, sort_by: "status", entity_detail: "off", show_offline_events: true, show_mtbf: true, show_mttr: true, show_suppress_toggle: false, show_actions: false, ...config };
+    this._config = { show_availability_colors: true, sort_by: "status", entity_detail: "off", show_offline_events: true, show_mtbf: true, show_mttr: true, show_suppress_toggle: false, show_actions: false, show_non_essential: false, ...config };
   }
 
   getCardSize() {
@@ -2808,11 +2832,19 @@ class EntityAvailabilityReliabilityCard extends EntityAvailabilityCardBase {
     }
     const attrs = state.attributes || {};
     const reliability = attrs.reliability || {};
+    const reliabilityNE = attrs.reliability_non_essential || {};
     const displayNames = attrs.display_names || {};
     const rowMembers = attrs.row_members || {};
     const nonEssential = attrs.non_essential_entities || [];
     const suppressedUntil = attrs.suppressed_until || {};
-    const windowKeys = this._shownWindows(reliability);
+    const showNE =
+      this._config.show_non_essential === true &&
+      Object.keys(reliabilityNE).length > 0;
+    // Columns are driven by the essential map (fall back to the NE map if the
+    // group is entirely non-essential) so the header + both sections align.
+    const windowKeys = this._shownWindows(
+      Object.keys(reliability).length ? reliability : reliabilityNE
+    );
     const colCount = this._colCount(windowKeys); // name + windows + optional metrics + bell
 
     // Header status, derived exactly like the main card's non-combined path so
@@ -2828,33 +2860,20 @@ class EntityAvailabilityReliabilityCard extends EntityAvailabilityCardBase {
     const statusColor = offline > 0 ? "red" : degraded ? "yellow" : "green";
     const statusText = offline > 0 ? `${offline} Offline` : degraded ? "Degraded" : "All OK";
 
-    // Rows are driven by the reliability map (the full essential set, keyed by
-    // raw entity id) so single-entity devices are never dropped. row_members
-    // only decides which rows EXPAND into sub-rows: collapsed_member_map holds
-    // one entry per device-collapsed representative with >1 member (reps with a
-    // single member are absent). A rep's member ids are rendered as sub-rows and
-    // suppressed as standalone rows so they aren't listed twice.
-    // A rep expands to sub-rows ONLY when it is itself renderable (present in
-    // `reliability`). If a rep is absent (e.g. filtered out, or a future change to
-    // the collapse key), fall back to rendering its members as their own top rows
-    // so a whole device can never silently vanish from the table.
-    const multiMemberReps = Object.keys(rowMembers).filter(
-      (k) => (rowMembers[k] || []).length > 1 && k in reliability
-    );
-    const memberOfRep = new Set();
-    for (const rep of multiMemberReps) {
-      for (const m of rowMembers[rep]) memberOfRep.add(m);
+    // Per-entity dot/status/non-essential via the SHARED engine, built over BOTH
+    // tiers so the NE section's rows get dots/icons too. Each rendered id is fed
+    // as its own flat row (members render as their own sub-rows), indexed by id.
+    const memberIds = new Set();
+    for (const [rep, ms] of Object.entries(rowMembers)) {
+      if ((ms || []).length > 1) for (const m of ms) memberIds.add(m);
     }
-    const topKeys = Object.keys(reliability).filter(
-      (eid) => !memberOfRep.has(eid) || multiMemberReps.includes(eid)
-    );
-
-    // Per-entity dot/status/non-essential via the SHARED engine. Each rendered id
-    // (reps + member ids) is fed as its own flat row (no client collapse here: we
-    // render members as their own sub-rows), then indexed by entity id so every
-    // row can look up its dot. offline_entities comes from _getOfflineEntityIds()
-    // (same essential-offline list the main card uses).
-    const allEntityIds = [...new Set([...Object.keys(reliability), ...memberOfRep])];
+    const allEntityIds = [
+      ...new Set([
+        ...Object.keys(reliability),
+        ...Object.keys(reliabilityNE),
+        ...memberIds,
+      ]),
+    ];
     const items = this._buildEntityItems(
       allEntityIds,
       attrs.battery_levels || {},
@@ -2878,29 +2897,46 @@ class EntityAvailabilityReliabilityCard extends EntityAvailabilityCardBase {
     const itemsById = {};
     for (const it of items) itemsById[it.entityId] = it;
 
-    // Name lookup for the sort comparator (keyed by raw entity id).
-    const relForSort = Object.assign(
-      { _names: Object.fromEntries(topKeys.map((k) => [k, displayNames[k] || k.split(".").pop()])) },
-      reliability
-    );
-    const sortedKeys = this._sortKeys(topKeys, relForSort, nonEssential);
-
-    const rows = [];
-    for (const rowKey of sortedKeys) {
-      const members = multiMemberReps.includes(rowKey) ? rowMembers[rowKey] : null;
-      const name = displayNames[rowKey] || rowKey.split(".").pop();
-      if (members) {
-        rows.push(html`<tr class="rel-group">
-          <td class="rel-name" colspan=${colCount}>${name}</td>
-        </tr>`);
-        for (const m of members) {
-          const mName = displayNames[m] || m.split(".").pop();
-          rows.push(this._renderRow(mName, m, reliability, windowKeys, true, itemsById[m], suppressedUntil));
-        }
-      } else {
-        rows.push(this._renderRow(name, rowKey, reliability, windowKeys, false, itemsById[rowKey], suppressedUntil));
+    // Build the rows for one reliability map (essential or non-essential).
+    // Rows are driven by the map's keys so single-entity devices are never
+    // dropped; row_members only decides which reps expand to member sub-rows,
+    // and only when the rep is itself present in the map (else its members fall
+    // through as their own top rows — a whole device can't silently vanish).
+    const buildRows = (relMap) => {
+      const multiMemberReps = Object.keys(rowMembers).filter(
+        (k) => (rowMembers[k] || []).length > 1 && k in relMap
+      );
+      const memberOfRep = new Set();
+      for (const rep of multiMemberReps) {
+        for (const m of rowMembers[rep]) memberOfRep.add(m);
       }
-    }
+      const topKeys = Object.keys(relMap).filter(
+        (eid) => !memberOfRep.has(eid) || multiMemberReps.includes(eid)
+      );
+      const relForSort = Object.assign(
+        { _names: Object.fromEntries(topKeys.map((k) => [k, displayNames[k] || k.split(".").pop()])) },
+        relMap
+      );
+      const sortedKeys = this._sortKeys(topKeys, relForSort, nonEssential);
+      const out = [];
+      for (const rowKey of sortedKeys) {
+        const members = multiMemberReps.includes(rowKey) ? rowMembers[rowKey] : null;
+        const name = displayNames[rowKey] || rowKey.split(".").pop();
+        if (members) {
+          out.push(html`<tr class="rel-group"><td class="rel-name" colspan=${colCount}>${name}</td></tr>`);
+          for (const m of members) {
+            const mName = displayNames[m] || m.split(".").pop();
+            out.push(this._renderRow(mName, m, relMap, windowKeys, true, itemsById[m], suppressedUntil));
+          }
+        } else {
+          out.push(this._renderRow(name, rowKey, relMap, windowKeys, false, itemsById[rowKey], suppressedUntil));
+        }
+      }
+      return out;
+    };
+
+    const rows = buildRows(reliability);
+    const neRows = showNE ? buildRows(reliabilityNE) : [];
 
     return html`<ha-card>
       ${this._renderHeader(title, statusColor, statusText)}
@@ -2917,31 +2953,35 @@ class EntityAvailabilityReliabilityCard extends EntityAvailabilityCardBase {
             </tr>
           </thead>
           <tbody>
-            ${rows.length ? rows : html`<tr><td class="rel-empty" colspan=${colCount}>No entities.</td></tr>`}
+            ${rows.length || neRows.length ? rows : html`<tr><td class="rel-empty" colspan=${colCount}>No entities.</td></tr>`}
+            ${neRows.length
+              ? html`<tr class="rel-section"><td class="rel-name" colspan=${colCount}>Non-Essential</td></tr>${neRows}`
+              : nothing}
           </tbody>
         </table>
       </div>
       ${this._config.show_actions ? this._renderActions(`entity_availability_${this._config.group}`) : nothing}
-    </ha-card>`;
+      </ha-card>`;
   }
 
   static get styles() {
     return [
       EntityAvailabilityCardBase.styles,
       css`
-      .rel-wrap { padding: 8px 12px 12px; }
+      .rel-wrap { padding: 8px 12px 12px; max-width: 100%; overflow-x: auto; }
       .rel-table { width: 100%; border-collapse: collapse; font-size: 0.9em; }
       .rel-table th, .rel-table td { padding: 4px 8px; text-align: left; border-bottom: 1px solid var(--divider-color, #e0e0e0); }
       .rel-table th { font-size: 11px; font-weight: 600; color: var(--eac-text-secondary); text-transform: uppercase; letter-spacing: 0.5px; }
-      .rel-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+      .rel-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; width: 1%; }
       .rel-bell { width: 1px; white-space: nowrap; text-align: center; padding: 0 4px; }
-      .rel-name { overflow-wrap: anywhere; word-break: break-word; }
-      .rel-name-cell { display: inline-flex; align-items: center; gap: 8px; }
+      .rel-name { width: 100%; white-space: normal; overflow-wrap: break-word; }
+      .rel-name-cell { display: flex; align-items: center; gap: 8px; }
       .rel-row { cursor: pointer; }
       .rel-row:hover { background: var(--secondary-background-color, rgba(0,0,0,0.04)); }
       .rel-row:focus-visible { outline: 2px solid var(--primary-color, #03a9f4); outline-offset: -2px; }
       .rel-detail-row td { padding: 0 8px; border-bottom: 1px solid var(--divider-color, #e0e0e0); }
       .rel-group td { font-weight: 600; background: var(--secondary-background-color, #f5f5f5); }
+      .rel-section td { font-weight: 600; text-transform: uppercase; font-size: 11px; letter-spacing: 0.5px; color: var(--eac-text-secondary); padding-top: 10px; border-top: 2px solid var(--divider-color, #e0e0e0); }
       .rel-empty { padding: 12px; color: var(--secondary-text-color, #888); }
     `,
     ];
@@ -2974,7 +3014,8 @@ class EntityAvailabilityReliabilityCardEditor extends LitElement {
         id
           .replace("sensor.entity_availability_", "")
           .replace("_group_summary", "")
-      );
+      )
+      .sort((a, b) => a.localeCompare(b));
   }
 
   // Windows the selected group actually exposes — drives the per-window
@@ -3160,6 +3201,16 @@ class EntityAvailabilityReliabilityCardEditor extends LitElement {
         ></ha-switch>
         Group action buttons
       </label>
+
+      <label class="rel-editor-row">
+        <ha-switch
+          data-key="show_non_essential"
+          .checked=${this._config.show_non_essential === true}
+          @change=${this._valueChanged}
+        ></ha-switch>
+        Show non-essential entities (separate section)
+      </label>
+      <div class="rel-help">Non-essential entities are excluded from the main (essential) reliability rows, matching the MTBF/MTTR sensors. Enable this to list them below in their own section.</div>
 
       ${colorsOn && windows.length ? html`
       <div class="threshold-section">
