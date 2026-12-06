@@ -2787,7 +2787,7 @@ class EntityAvailabilityReliabilityCard extends EntityAvailabilityCardBase {
       ${this._config.show_mtbf ? html`<td class="rel-num">${_REL_FMT.hours(r.mtbf_hours)}</td>` : nothing}
       ${this._config.show_mttr ? html`<td class="rel-num">${_REL_FMT.minutes(r.mttr_minutes)}</td>` : nothing}
       ${this._config.show_suppress_toggle
-        ? html`<td class="rel-num"><button class="entity-suppress-btn ${isSuppressed ? "suppressed" : ""}" title="${isSuppressed ? "Unsuppress" : "Suppress indefinitely"}" @click=${(e) => this._handleToggleSuppress(e, eid, isSuppressed)}><ha-icon icon="${isSuppressed ? "mdi:bell-off" : "mdi:bell-off-outline"}" style="--mdc-icon-size:16px"></ha-icon></button></td>`
+        ? html`<td class="rel-bell"><button class="entity-suppress-btn ${isSuppressed ? "suppressed" : ""}" title="${isSuppressed ? "Unsuppress" : "Suppress indefinitely"}" @click=${(e) => this._handleToggleSuppress(e, eid, isSuppressed)}><ha-icon icon="${isSuppressed ? "mdi:bell-off" : "mdi:bell-off-outline"}" style="--mdc-icon-size:16px"></ha-icon></button></td>`
         : nothing}
     </tr>${detail === "inline" && item
       ? html`<tr class="rel-detail-row"><td colspan=${colCount}>${this._renderDetailInline(item, suppressedUntilMap)}</td></tr>`
@@ -2906,10 +2906,10 @@ class EntityAvailabilityReliabilityCard extends EntityAvailabilityCardBase {
             <tr>
               <th class="rel-name">Entity</th>
               ${windowKeys.map((w) => html`<th class="rel-num">${this._windowLabel(w)}</th>`)}
-              ${this._config.show_offline_events ? html`<th class="rel-num">Offline events</th>` : nothing}
+              ${this._config.show_offline_events ? html`<th class="rel-num">Events</th>` : nothing}
               ${this._config.show_mtbf ? html`<th class="rel-num">MTBF</th>` : nothing}
               ${this._config.show_mttr ? html`<th class="rel-num">MTTR</th>` : nothing}
-              ${this._config.show_suppress_toggle ? html`<th class="rel-num"></th>` : nothing}
+              ${this._config.show_suppress_toggle ? html`<th class="rel-bell"></th>` : nothing}
             </tr>
           </thead>
           <tbody>
@@ -2930,6 +2930,7 @@ class EntityAvailabilityReliabilityCard extends EntityAvailabilityCardBase {
       .rel-table th, .rel-table td { padding: 4px 8px; text-align: left; border-bottom: 1px solid var(--divider-color, #e0e0e0); }
       .rel-table th { font-size: 11px; font-weight: 600; color: var(--eac-text-secondary); text-transform: uppercase; letter-spacing: 0.5px; }
       .rel-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+      .rel-bell { width: 1px; white-space: nowrap; text-align: center; padding: 0 4px; }
       .rel-name { overflow-wrap: anywhere; word-break: break-word; }
       .rel-name-cell { display: inline-flex; align-items: center; gap: 8px; }
       .rel-row { cursor: pointer; }
