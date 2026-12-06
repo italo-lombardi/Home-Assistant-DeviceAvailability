@@ -2834,8 +2834,12 @@ class EntityAvailabilityReliabilityCard extends EntityAvailabilityCardBase {
     // one entry per device-collapsed representative with >1 member (reps with a
     // single member are absent). A rep's member ids are rendered as sub-rows and
     // suppressed as standalone rows so they aren't listed twice.
+    // A rep expands to sub-rows ONLY when it is itself renderable (present in
+    // `reliability`). If a rep is absent (e.g. filtered out, or a future change to
+    // the collapse key), fall back to rendering its members as their own top rows
+    // so a whole device can never silently vanish from the table.
     const multiMemberReps = Object.keys(rowMembers).filter(
-      (k) => (rowMembers[k] || []).length > 1
+      (k) => (rowMembers[k] || []).length > 1 && k in reliability
     );
     const memberOfRep = new Set();
     for (const rep of multiMemberReps) {

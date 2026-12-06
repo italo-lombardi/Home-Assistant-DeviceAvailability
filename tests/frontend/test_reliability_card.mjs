@@ -97,6 +97,29 @@ test("_sortKeys: NE last, offline_desc worst-first, name tiebreak", () => {
   assert.deepEqual(c._sortKeys(keys, rel, ["a.ne"]), ["a.hi", "a.lo", "a.ne"]);
 });
 
+test("_colCount matches shown columns for every toggle combo", () => {
+  const Stub = extractMethods(["_colCount"]);
+  const c = new Stub({});
+  // all metric columns + bell on, 2 windows → 1 name + 2 + 3 metrics + 1 bell = 7
+  c._config = {
+    show_offline_events: true, show_mtbf: true, show_mttr: true,
+    show_suppress_toggle: true,
+  };
+  assert.equal(c._colCount(["today", "7d"]), 7);
+  // all metrics off, no bell, no windows → just the name column
+  c._config = {
+    show_offline_events: false, show_mtbf: false, show_mttr: false,
+    show_suppress_toggle: false,
+  };
+  assert.equal(c._colCount([]), 1);
+  // bell only, no windows → name + bell
+  c._config = { show_suppress_toggle: true };
+  assert.equal(c._colCount([]), 2);
+  // windows only (3), no metrics, no bell → name + 3
+  c._config = {};
+  assert.equal(c._colCount(["today", "24h", "7d"]), 4);
+});
+
 test("_REL_FMT formats nulls and units", () => {
   // _REL_FMT is a module-level object literal; eval the shipped literal directly
   // so the test tracks the real source.
