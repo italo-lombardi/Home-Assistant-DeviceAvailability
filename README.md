@@ -904,6 +904,12 @@ are included. Single groups only for now — combined groups are planned.
 
 ![Reliability Table Card](assets/14_reliability_table_card.png)
 
+### Dashboard Example — Reliability
+
+The reliability card alongside the main availability card on a dashboard:
+
+![Reliability Dashboard Example](assets/15_reliability_dashboard_example.png)
+
 ---
 
 ## FAQ
