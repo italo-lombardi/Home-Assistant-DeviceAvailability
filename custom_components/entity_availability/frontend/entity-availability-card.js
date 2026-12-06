@@ -4,7 +4,7 @@
  * Keep CARD_VERSION in sync with manifest.json "version".
  */
 
-const CARD_VERSION = "0.7.1";
+const CARD_VERSION = "0.8.2";
 
 console.info(
   `%c ENTITY-AVAILABILITY-CARD %c v${CARD_VERSION} %c — github.com/italo-lombardi `,
@@ -18,6 +18,13 @@ window.customCards.push({
   type: "entity-availability-card",
   name: "Entity Availability Card",
   description: "Dashboard-style entity health monitoring with availability bars and entity list.",
+  preview: true,
+  documentationURL: "https://github.com/italo-lombardi/Home-Assistant-EntityAvailability",
+});
+window.customCards.push({
+  type: "entity-availability-reliability-card",
+  name: "Entity Availability Reliability Table",
+  description: "Per-entity reliability table: offline events, MTBF, MTTR and availability % per window.",
   preview: true,
   documentationURL: "https://github.com/italo-lombardi/Home-Assistant-EntityAvailability",
 });
@@ -2396,4 +2403,453 @@ class EntityAvailabilityCardEditor extends LitElement {
 }
 
 customElements.define("entity-availability-card-editor", EntityAvailabilityCardEditor);
+
+
+// ---------------------------------------------------------------------------
+// Companion card: per-entity reliability table (0.8.2).
+// Fully additive — does NOT touch EntityAvailabilityCard above. Reads the
+// always-enabled group_summary sensor's `reliability` attribute, so the user
+// never has to enable the diagnostic MTBF/MTTR sensors to see the numbers.
+// ---------------------------------------------------------------------------
+
+const _REL_FMT = {
+  pct: (v) => (v === null || v === undefined ? "—" : `${Number(v).toFixed(1)} %`),
+  hours: (v) => (v === null || v === undefined ? "—" : `${Number(v).toFixed(1)} h`),
+  minutes: (v) => (v === null || v === undefined ? "—" : `${Number(v).toFixed(1)} min`),
+  count: (v) => (v === null || v === undefined ? "—" : String(v)),
+};
+
+class EntityAvailabilityReliabilityCard extends LitElement {
+  static get properties() {
+    return { hass: {}, _config: { state: true } };
+  }
+
+  static getConfigElement() {
+    return document.createElement("entity-availability-reliability-card-editor");
+  }
+
+  static getStubConfig(hass) {
+    const match = Object.keys(hass.states).find(
+      (id) =>
+        id.startsWith("sensor.entity_availability_") &&
+        id.endsWith("_group_summary")
+    );
+    const group = match
+      ? match
+          .replace("sensor.entity_availability_", "")
+          .replace("_group_summary", "")
+      : "my_devices";
+    return { group, show_availability_colors: true, sort_by: "status" };
+  }
+
+  setConfig(config) {
+    if (!config.group) {
+      throw new Error("You must define a 'group' in the card configuration.");
+    }
+    this._config = { show_availability_colors: true, sort_by: "status", ...config };
+  }
+
+  getCardSize() {
+    return 3;
+  }
+
+  _summaryState() {
+    const id = `sensor.entity_availability_${this._config.group}_group_summary`;
+    return this.hass && this.hass.states ? this.hass.states[id] : undefined;
+  }
+
+  // Same threshold/color scheme as the main card (shared config keys so a
+  // dashboard using both cards can share one threshold set).
+  _availColor(pct) {
+    const t = this._config.availability_thresholds || { high: 99, mid: 95 };
+    const c =
+      this._config.availability_colors ||
+      { high: "#4caf50", mid: "#ff9800", low: "#f44336" };
+    if (pct >= t.high) return c.high;
+    if (pct >= t.mid) return c.mid;
+    return c.low;
+  }
+
+  // Windows present in the data, in canonical order.
+  _windowKeys(reliability) {
+    const present = new Set();
+    for (const v of Object.values(reliability || {})) {
+      for (const w of Object.keys((v && v.availability) || {})) present.add(w);
+    }
+    return AVAILABILITY_WINDOWS.map((w) => w.key).filter((k) => present.has(k));
+  }
+
+  // Windows actually shown as columns: the present windows filtered by the
+  // per-window `window_columns` toggle (absent → all present windows shown).
+  _shownWindows(reliability) {
+    const present = this._windowKeys(reliability);
+    const enabled = this._config.window_columns;
+    if (!Array.isArray(enabled)) return present;
+    return present.filter((w) => enabled.includes(w));
+  }
+
+  _windowLabel(key) {
+    const w = AVAILABILITY_WINDOWS.find((x) => x.key === key);
+    return w ? w.label : key;
+  }
+
+  // Sort the top-level rows. Mirrors the main card's sort_by contract (NE last,
+  // name tiebreak), with keys relevant to reliability data. null metrics sort
+  // to the end of their direction.
+  _sortKeys(keys, rel, nonEssential) {
+    const sortBy = this._config.sort_by || "status";
+    const isNE = (eid) => nonEssential.includes(eid);
+    const name = (eid) => (rel._names && rel._names[eid]) || eid;
+    const num = (v, missing) => (v === null || v === undefined ? missing : v);
+    return keys.slice().sort((a, b) => {
+      if (isNE(a) !== isNE(b)) return isNE(a) ? 1 : -1;
+      const ra = rel[a] || {};
+      const rb = rel[b] || {};
+      let d = 0;
+      if (sortBy === "name_asc") d = name(a).localeCompare(name(b));
+      else if (sortBy === "name_desc") d = name(b).localeCompare(name(a));
+      else if (sortBy === "offline_desc")
+        d = num(rb.offline_events, -1) - num(ra.offline_events, -1);
+      else if (sortBy === "offline_asc")
+        d = num(ra.offline_events, Infinity) - num(rb.offline_events, Infinity);
+      else if (sortBy === "mtbf_asc")
+        d = num(ra.mtbf_hours, Infinity) - num(rb.mtbf_hours, Infinity);
+      else if (sortBy === "mtbf_desc")
+        d = num(rb.mtbf_hours, -1) - num(ra.mtbf_hours, -1);
+      else if (sortBy === "mttr_asc")
+        d = num(ra.mttr_minutes, Infinity) - num(rb.mttr_minutes, Infinity);
+      else if (sortBy === "mttr_desc")
+        d = num(rb.mttr_minutes, -1) - num(ra.mttr_minutes, -1);
+      else {
+        // "status": most failures first (worst reliability on top), like the
+        // main card's status sort puts problems first.
+        d = num(rb.offline_events, -1) - num(ra.offline_events, -1);
+      }
+      return d !== 0 ? d : name(a).localeCompare(name(b));
+    });
+  }
+
+  // One table row per entity id. Column order: Name | <windows> | Offline | MTBF | MTTR.
+  _renderRow(name, eid, rel, windowKeys, indent) {
+    const r = (rel && rel[eid]) || {};
+    const avail = r.availability || {};
+    const availCells = windowKeys.map((w) => {
+      const v = avail[w];
+      const color =
+        this._config.show_availability_colors && v !== null && v !== undefined
+          ? this._availColor(v)
+          : "";
+      return html`<td class="rel-num" style=${color ? `color:${color}` : ""}>${_REL_FMT.pct(v)}</td>`;
+    });
+    return html`<tr>
+      <td class="rel-name" style=${indent ? "padding-left:1.5em" : ""}>${name}</td>
+      ${availCells}
+      <td class="rel-num">${_REL_FMT.count(r.offline_events)}</td>
+      <td class="rel-num">${_REL_FMT.hours(r.mtbf_hours)}</td>
+      <td class="rel-num">${_REL_FMT.minutes(r.mttr_minutes)}</td>
+    </tr>`;
+  }
+
+  render() {
+    if (!this._config || !this.hass) return nothing;
+    const state = this._summaryState();
+    if (!state) {
+      return html`<ha-card header=${this._config.title || "Reliability"}>
+        <div class="rel-empty">
+          Group summary sensor not found for "${this._config.group}".
+        </div>
+      </ha-card>`;
+    }
+    const attrs = state.attributes || {};
+    const reliability = attrs.reliability || {};
+    const displayNames = attrs.display_names || {};
+    const rowMembers = attrs.row_members || {};
+    const nonEssential = attrs.non_essential_entities || [];
+    const windowKeys = this._shownWindows(reliability);
+    const colCount = 4 + windowKeys.length; // name + windows + offline + mtbf + mttr
+
+    // Rows are driven by the reliability map (the full essential set, keyed by
+    // raw entity id) so single-entity devices are never dropped. row_members
+    // only decides which rows EXPAND into sub-rows: collapsed_member_map holds
+    // one entry per device-collapsed representative with >1 member (reps with a
+    // single member are absent). A rep's member ids are rendered as sub-rows and
+    // suppressed as standalone rows so they aren't listed twice.
+    const multiMemberReps = Object.keys(rowMembers).filter(
+      (k) => (rowMembers[k] || []).length > 1
+    );
+    const memberOfRep = new Set();
+    for (const rep of multiMemberReps) {
+      for (const m of rowMembers[rep]) memberOfRep.add(m);
+    }
+    const topKeys = Object.keys(reliability).filter(
+      (eid) => !memberOfRep.has(eid) || multiMemberReps.includes(eid)
+    );
+    // Name lookup for the sort comparator (keyed by raw entity id).
+    const relForSort = Object.assign(
+      { _names: Object.fromEntries(topKeys.map((k) => [k, displayNames[k] || k.split(".").pop()])) },
+      reliability
+    );
+    const sortedKeys = this._sortKeys(topKeys, relForSort, nonEssential);
+
+    const rows = [];
+    for (const rowKey of sortedKeys) {
+      const members = multiMemberReps.includes(rowKey) ? rowMembers[rowKey] : null;
+      const name = displayNames[rowKey] || rowKey.split(".").pop();
+      if (members) {
+        rows.push(html`<tr class="rel-group">
+          <td class="rel-name" colspan=${colCount}>${name}</td>
+        </tr>`);
+        for (const m of members) {
+          const mName = displayNames[m] || m.split(".").pop();
+          rows.push(this._renderRow(mName, m, reliability, windowKeys, true));
+        }
+      } else {
+        rows.push(this._renderRow(name, rowKey, reliability, windowKeys, false));
+      }
+    }
+
+    return html`<ha-card header=${this._config.title || "Reliability"}>
+      <div class="rel-wrap">
+        <table class="rel-table">
+          <thead>
+            <tr>
+              <th class="rel-name">Sensor</th>
+              ${windowKeys.map((w) => html`<th class="rel-num">${this._windowLabel(w)}</th>`)}
+              <th class="rel-num">Offline events</th>
+              <th class="rel-num">MTBF</th>
+              <th class="rel-num">MTTR</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows.length ? rows : html`<tr><td class="rel-empty" colspan=${colCount}>No entities.</td></tr>`}
+          </tbody>
+        </table>
+      </div>
+    </ha-card>`;
+  }
+
+  static get styles() {
+    return css`
+      .rel-wrap { overflow-x: auto; padding: 8px 12px 12px; }
+      .rel-table { width: 100%; border-collapse: collapse; font-size: 0.9em; }
+      .rel-table th, .rel-table td { padding: 4px 8px; text-align: left; border-bottom: 1px solid var(--divider-color, #e0e0e0); }
+      .rel-num { text-align: right; font-variant-numeric: tabular-nums; }
+      .rel-name { white-space: nowrap; }
+      .rel-group td { font-weight: 600; background: var(--secondary-background-color, #f5f5f5); }
+      .rel-empty { padding: 12px; color: var(--secondary-text-color, #888); }
+    `;
+  }
+}
+
+customElements.define(
+  "entity-availability-reliability-card",
+  EntityAvailabilityReliabilityCard
+);
+
+class EntityAvailabilityReliabilityCardEditor extends LitElement {
+  static get properties() {
+    return { hass: {}, _config: { state: true } };
+  }
+
+  setConfig(config) {
+    this._config = { ...config };
+  }
+
+  _groupOptions() {
+    if (!this.hass) return [];
+    return Object.keys(this.hass.states)
+      .filter(
+        (id) =>
+          id.startsWith("sensor.entity_availability_") &&
+          id.endsWith("_group_summary")
+      )
+      .map((id) =>
+        id
+          .replace("sensor.entity_availability_", "")
+          .replace("_group_summary", "")
+      );
+  }
+
+  // Windows the selected group actually exposes — drives the per-window
+  // checkbox list; the checkboxes only appear when the group HAS windows.
+  _selectedGroupWindows() {
+    if (!this.hass || !this._config.group) return [];
+    const st = this.hass.states[
+      `sensor.entity_availability_${this._config.group}_group_summary`
+    ];
+    const rel = st?.attributes?.reliability || {};
+    const present = new Set();
+    for (const v of Object.values(rel)) {
+      for (const w of Object.keys((v && v.availability) || {})) present.add(w);
+    }
+    return AVAILABILITY_WINDOWS.map((w) => w.key).filter((k) => present.has(k));
+  }
+
+  _updateConfig(key, value) {
+    if (!this._config) return;
+    const newConfig = { ...this._config, [key]: value };
+    Object.keys(newConfig).forEach((k) => {
+      if (newConfig[k] === undefined) delete newConfig[k];
+    });
+    this._config = newConfig;
+    this.dispatchEvent(
+      new CustomEvent("config-changed", {
+        detail: { config: this._config },
+        bubbles: true,
+        composed: true,
+      })
+    );
+  }
+
+  _valueChanged(ev) {
+    const target = ev.target;
+    const key = target.getAttribute("data-key");
+    const value =
+      target.localName === "ha-switch" ? target.checked : target.value;
+    this._updateConfig(key, value === "" ? undefined : value);
+  }
+
+  // Per-window column toggle. Absent `window_columns` = all present shown; the
+  // first toggle materializes the explicit list so individual windows can hide.
+  _toggleWindow(windowKey, checked) {
+    const present = this._selectedGroupWindows();
+    const current = Array.isArray(this._config.window_columns)
+      ? this._config.window_columns
+      : present;
+    let next = checked
+      ? [...new Set([...current, windowKey])]
+      : current.filter((w) => w !== windowKey);
+    // Keep canonical order.
+    next = present.filter((w) => next.includes(w));
+    this._updateConfig("window_columns", next);
+  }
+
+  _updateThreshold(level, value) {
+    const thresholds = { ...(this._config.availability_thresholds || { high: 99, mid: 95 }) };
+    thresholds[level] = parseInt(value, 10) || 0;
+    this._updateConfig("availability_thresholds", thresholds);
+  }
+
+  _updateColor(level, value) {
+    const colors = { ...(this._config.availability_colors || { high: "#4caf50", mid: "#ff9800", low: "#f44336" }) };
+    colors[level] = value;
+    this._updateConfig("availability_colors", colors);
+  }
+
+  render() {
+    if (!this._config) return nothing;
+    const groups = this._groupOptions();
+    const windows = this._selectedGroupWindows();
+    const shown = Array.isArray(this._config.window_columns)
+      ? this._config.window_columns
+      : windows;
+    const colorsOn = this._config.show_availability_colors !== false;
+    return html`<div class="rel-editor">
+      <label>Group</label>
+      <select data-key="group" @change=${this._valueChanged} .value=${this._config.group || ""}>
+        <option value="" ?selected=${!this._config.group}>Select a group…</option>
+        ${groups.map(
+          (g) => html`<option value=${g} ?selected=${this._config.group === g}>${g}</option>`
+        )}
+      </select>
+
+      <label>Title</label>
+      <input
+        type="text"
+        data-key="title"
+        .value=${this._config.title || ""}
+        @input=${this._valueChanged}
+        placeholder="Reliability"
+      />
+
+      <label>Sort by</label>
+      <select data-key="sort_by" @change=${this._valueChanged} .value=${this._config.sort_by || "status"}>
+        <option value="status" ?selected=${(this._config.sort_by || "status") === "status"}>Most failures first</option>
+        <option value="name_asc" ?selected=${this._config.sort_by === "name_asc"}>Name ↑ (A–Z)</option>
+        <option value="name_desc" ?selected=${this._config.sort_by === "name_desc"}>Name ↓ (Z–A)</option>
+        <option value="offline_desc" ?selected=${this._config.sort_by === "offline_desc"}>Offline events ↓</option>
+        <option value="offline_asc" ?selected=${this._config.sort_by === "offline_asc"}>Offline events ↑</option>
+        <option value="mtbf_desc" ?selected=${this._config.sort_by === "mtbf_desc"}>MTBF ↓ (most reliable)</option>
+        <option value="mtbf_asc" ?selected=${this._config.sort_by === "mtbf_asc"}>MTBF ↑ (least reliable)</option>
+        <option value="mttr_desc" ?selected=${this._config.sort_by === "mttr_desc"}>MTTR ↓ (longest outages)</option>
+        <option value="mttr_asc" ?selected=${this._config.sort_by === "mttr_asc"}>MTTR ↑ (shortest outages)</option>
+      </select>
+
+      ${windows.length ? html`
+      <div class="rel-window-cols">
+        <label>Availability columns</label>
+        ${windows.map(
+          (w) => html`<label class="rel-editor-row">
+            <ha-switch
+              .checked=${shown.includes(w)}
+              @change=${(e) => this._toggleWindow(w, e.target.checked)}
+            ></ha-switch>
+            ${(AVAILABILITY_WINDOWS.find((x) => x.key === w) || {}).label || w}
+          </label>`
+        )}
+      </div>
+      ` : nothing}
+
+      <label class="rel-editor-row">
+        <ha-switch
+          data-key="show_availability_colors"
+          .checked=${colorsOn}
+          @change=${this._valueChanged}
+        ></ha-switch>
+        Color availability cells
+      </label>
+
+      ${colorsOn && windows.length ? html`
+      <div class="threshold-section">
+        <label>Availability Colors & Thresholds</label>
+        <div class="color-row">
+          <label>High ≥</label>
+          <input type="number" min="0" max="100"
+            .value=${(this._config.availability_thresholds?.high ?? 99).toString()}
+            @input=${(e) => this._updateThreshold("high", e.target.value)} />
+          <span>%</span>
+          <input type="color"
+            .value=${this._config.availability_colors?.high || "#4caf50"}
+            @input=${(e) => this._updateColor("high", e.target.value)} />
+        </div>
+        <div class="color-row">
+          <label>Mid ≥</label>
+          <input type="number" min="0" max="100"
+            .value=${(this._config.availability_thresholds?.mid ?? 95).toString()}
+            @input=${(e) => this._updateThreshold("mid", e.target.value)} />
+          <span>%</span>
+          <input type="color"
+            .value=${this._config.availability_colors?.mid || "#ff9800"}
+            @input=${(e) => this._updateColor("mid", e.target.value)} />
+        </div>
+        <div class="color-row">
+          <label>Low below</label>
+          <input type="color"
+            .value=${this._config.availability_colors?.low || "#f44336"}
+            @input=${(e) => this._updateColor("low", e.target.value)} />
+        </div>
+      </div>
+      ` : nothing}
+    </div>`;
+  }
+
+  static get styles() {
+    return css`
+      .rel-editor { display: flex; flex-direction: column; gap: 8px; padding: 8px; }
+      .rel-editor > label { font-weight: 500; }
+      .rel-editor select, .rel-editor input[type="text"] { padding: 6px; }
+      .rel-editor-row { display: flex; align-items: center; gap: 8px; font-weight: 400; }
+      .rel-window-cols { display: flex; flex-direction: column; gap: 4px; padding: 4px 0 4px 8px; }
+      .threshold-section { display: flex; flex-direction: column; gap: 6px; padding-top: 4px; border-top: 1px solid var(--divider-color, #e0e0e0); }
+      .threshold-section > label { font-weight: 500; }
+      .color-row { display: flex; align-items: center; gap: 8px; }
+      .color-row > label { min-width: 72px; }
+    `;
+  }
+}
+
+customElements.define(
+  "entity-availability-reliability-card-editor",
+  EntityAvailabilityReliabilityCardEditor
+);
 

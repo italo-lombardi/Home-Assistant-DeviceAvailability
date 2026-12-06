@@ -709,6 +709,56 @@ def test_availability_sensor_dedup_writes_on_decimal_boundary(
     assert {99.0, 99.1, 99.2} == states_seen
 
 
+def test_group_summary_reliability_drift_does_not_defeat_dedup(
+    mock_coordinator, mock_hass
+) -> None:
+    """0.8.2: the per-entity reliability map drifts (mtbf/availability grow with
+    uptime), but is unrecorded AND its only dedup signature term is the
+    event-driven offline_events count. A pure uptime tick must NOT write.
+    """
+    sensor = GroupSummarySensor(mock_coordinator, "Test Group", "test_group", "eid")
+    sensor.hass = mock_hass
+    storage = mock_coordinator.availability_storage
+    tick = {"n": 0}
+
+    def _drifting(_eid, _window, _now):
+        # availability % climbs every tick — pure drift, no new offline event.
+        return (99.0 + tick["n"] * 0.37, 100.0 + tick["n"])
+
+    with (
+        patch.object(storage, "availability_components", side_effect=_drifting),
+        patch.object(sensor, "async_write_ha_state") as write,
+    ):
+        for i in range(500):
+            tick["n"] = i
+            mock_coordinator._collapse_generation += 1
+            sensor._handle_coordinator_update()
+
+    assert write.call_count < 5, (
+        f"reliability drift defeated dedup: {write.call_count}/500 writes"
+    )
+
+
+def test_group_summary_offline_event_triggers_write(
+    mock_coordinator, mock_hass
+) -> None:
+    """A NEW offline event must flip the offline_events signature → a write, so
+    the live reliability map the card reads refreshes within one event.
+    """
+    sensor = GroupSummarySensor(mock_coordinator, "Test Group", "test_group", "eid")
+    sensor.hass = mock_hass
+    with patch.object(sensor, "async_write_ha_state") as write:
+        sensor._handle_coordinator_update()  # first publish
+        sensor._handle_coordinator_update()  # unchanged → skip
+        assert write.call_count == 1
+        # A real offline event increments the raw counter the signature reads.
+        mock_coordinator._device_states[
+            "binary_sensor.device_a"
+        ].offline_event_count += 1
+        sensor._handle_coordinator_update()
+    assert write.call_count == 2
+
+
 def test_dedup_sensor_first_write_after_construction(mock_coordinator) -> None:
     """A freshly constructed concrete sensor writes on its first refresh."""
     sensor = OfflineCountSensor(mock_coordinator, "Test Group", "test_group", "eid")

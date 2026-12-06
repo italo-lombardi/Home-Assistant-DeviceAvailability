@@ -34,6 +34,7 @@ Monitor entity availability in Home Assistant. Track offline entities, availabil
 - **Non-Essential entity level** -- mark entities as non-essential: shown on the card but excluded from KPIs (offline count, availability %, MTBF, MTTR) and alerts; useful for expected-offline devices (TV in standby, printer off between jobs) without needing a separate group
 - **Signal strength monitoring** -- optional per-group feature (disabled by default). Bind a signal sensor and select the network type for each entity. Supported protocols: Wi-Fi, Zigbee (LQI and RSSI/dBm), Z-Wave, Bluetooth, Thread, LTE/4G, 5G, LoRaWAN, Percentage (0–100%), Generic/RSSI. Auto-detects sensors via `SIGNAL_STRENGTH` device class or naming conventions (`*_linkquality` for Z2MQTT, `*_signal_strength` for BLE, `*_rssi`, `*_lqi`, `*_signal`). Fires `entity_availability_poor_signal` / `entity_availability_signal_ok` events.
 - **Custom Lovelace card** -- traffic-light status display with at-a-glance health overview
+- **Reliability Table card** -- a companion card showing a per-entity table (offline events, MTBF, MTTR, availability % per window) straight from the always-enabled Group Summary sensor — no need to enable the diagnostic MTBF/MTTR sensors
 - **Card: icon mode for stats row** -- `show_stat_icons: true` replaces text labels (Online/Offline/Low Battery/Stale/Poor Signal) with MDI icons in the stats row (default off)
 - **Self-managed storage** -- no recorder dependency; data stored in `.storage`
 - **Recorder-friendly writes** -- sensors only publish state when value or attributes actually change, so steady-state networks don't generate redundant history rows every coordinator tick
@@ -311,6 +312,7 @@ The Group Summary sensor provides a complete overview in its attributes:
 | `offline_entities_non_essential` | List of non-essential entity IDs currently offline |
 | `offline_since` | When each currently offline entity first went offline |
 | `last_seen` | Last state-change timestamp per entity |
+| `reliability` | Dict of `{entity_id: {offline_events, mtbf_hours, mttr_minutes, availability}}` for every essential entity (`availability` is itself `{window: percent}` over the group's configured windows). Always available — no need to enable the diagnostic MTBF/MTTR sensors — and the data source for the **Reliability Table card** below. Excludes non-essential entities; includes suppressed. |
 
 Access these in templates:
 
@@ -829,6 +831,59 @@ Selecting a combined group hides editor controls that don't apply (availability 
 ### Dashboard Example
 
 ![Dashboard Example](assets/12_dashboard_example.png)
+
+## Reliability Table Card
+
+A second, companion card renders a **per-entity reliability table** — one row per
+entity with its offline-event count, MTBF, MTTR, and availability % per configured
+window. It reads the always-enabled Group Summary sensor's `reliability` attribute,
+so you get the per-entity numbers **without enabling the diagnostic MTBF/MTTR
+sensors**. It ships in the same bundle as the main card — no extra install.
+
+```yaml
+type: custom:entity-availability-reliability-card
+group: ikea_parasoll          # the group slug (sensor.entity_availability_<slug>_...)
+title: IKEA Parasoll          # optional, defaults to "Reliability"
+sort_by: status               # status (most failures first) | name_asc | name_desc |
+                              #   offline_asc | offline_desc | mtbf_asc | mtbf_desc |
+                              #   mttr_asc | mttr_desc
+window_columns: [today, 7d]   # optional; which availability windows to show as columns
+                              #   (default: all the group has configured). Toggle per
+                              #   window in the visual editor.
+show_availability_colors: true  # optional, color the availability cells (default true)
+availability_thresholds: { high: 99, mid: 95 }     # shared with the main card
+availability_colors: { high: "#4caf50", mid: "#ff9800", low: "#f44336" }
+```
+
+Columns, in order: **Sensor | one per shown availability window | Offline events | MTBF | MTTR**.
+
+| Column | Source |
+|--------|--------|
+| Sensor | `display_names` (device/entity friendly name) |
+| *(one per shown window)* | `reliability[entity].availability[window]` |
+| Offline events | `reliability[entity].offline_events` |
+| MTBF | `reliability[entity].mtbf_hours` |
+| MTTR | `reliability[entity].mttr_minutes` |
+
+Rows sort the same way as the main card (`sort_by`), with non-essential entities
+always after essential. Availability cells use the same High≥ / Mid≥ / Low-below
+threshold and color controls as the main card — the editor exposes the same block,
+and the `availability_thresholds` / `availability_colors` keys are shared, so a
+dashboard using both cards can keep one consistent scheme. The visual editor shows
+one checkbox per configured availability window (only when the group has windows)
+to show or hide that column.
+
+Device-collapsed rows expand to one sub-row per member entity. Non-essential
+entities are excluded (same rule as the MTBF/MTTR sensors); suppressed entities
+are included. Single groups only for now — combined groups are planned.
+
+> The MTBF, MTTR, and availability figures refresh when a device's offline-event
+> count changes (i.e. on the next outage or recovery), not on every background
+> tick — so a value can briefly lag its live reading on a very quiet group. This
+> keeps the integration from writing redundant history and is expected.
+
+<!-- screenshot TODO: reliability table card -->
+![Reliability Table Card](assets/13_reliability_table_card.png)
 
 ---
 

@@ -887,6 +887,90 @@ class TestGroupSummarySensor:
         )
         assert sensor.unique_id == "test_entry_id_group_summary"
 
+    def test_reliability_attr_present_per_entity(self, mock_coordinator, mock_hass):
+        """reliability map has one entry per essential monitored entity."""
+        sensor = GroupSummarySensor(
+            mock_coordinator, "Test Group", "test_group", "test_entry_id"
+        )
+        sensor.hass = mock_hass
+        rel = sensor.extra_state_attributes["reliability"]
+        assert set(rel.keys()) == {
+            "binary_sensor.device_a",
+            "binary_sensor.device_b",
+            "binary_sensor.device_c",
+        }
+        for entry in rel.values():
+            assert set(entry.keys()) == {
+                "offline_events",
+                "mtbf_hours",
+                "mttr_minutes",
+                "availability",
+            }
+
+    def test_reliability_excludes_non_essential_includes_suppressed(
+        self, mock_coordinator, mock_hass
+    ):
+        """Membership mirrors MTBF/MTTR: skip non-essential, keep suppressed."""
+        mock_coordinator._device_states[
+            "binary_sensor.device_a"
+        ].is_non_essential = True
+        mock_coordinator._device_states["binary_sensor.device_c"].is_suppressed = True
+        sensor = GroupSummarySensor(
+            mock_coordinator, "Test Group", "test_group", "test_entry_id"
+        )
+        sensor.hass = mock_hass
+        rel = sensor.extra_state_attributes["reliability"]
+        assert "binary_sensor.device_a" not in rel  # non-essential excluded
+        assert "binary_sensor.device_c" in rel  # suppressed included
+
+    def test_reliability_values_match_reliability_stats(
+        self, mock_coordinator, mock_hass
+    ):
+        """Numbers equal coordinator.reliability_stats — no new computation."""
+        from datetime import datetime, timezone
+
+        sensor = GroupSummarySensor(
+            mock_coordinator, "Test Group", "test_group", "test_entry_id"
+        )
+        sensor.hass = mock_hass
+        rel = sensor.extra_state_attributes["reliability"]
+        now = datetime.now(timezone.utc)
+        for eid, entry in rel.items():
+            stats = mock_coordinator.reliability_stats(eid, now)
+            assert entry["offline_events"] == stats["offline_events"]
+            assert entry["mtbf_hours"] == stats["mtbf_hours"]
+            assert entry["mttr_minutes"] == stats["mttr_minutes"]
+
+    def test_reliability_availability_matches_window_sensor(
+        self, mock_coordinator, mock_hass
+    ):
+        """Per-window availability % equals the standalone AvailabilitySensor's."""
+        sensor = GroupSummarySensor(
+            mock_coordinator, "Test Group", "test_group", "test_entry_id"
+        )
+        sensor.hass = mock_hass
+        rel = sensor.extra_state_attributes["reliability"]
+        from custom_components.entity_availability.const import (
+            CONF_AVAILABILITY_WINDOWS,
+            DEFAULT_AVAILABILITY_WINDOWS,
+        )
+
+        windows = mock_coordinator.entry.data.get(
+            CONF_AVAILABILITY_WINDOWS, DEFAULT_AVAILABILITY_WINDOWS
+        )
+        for window in windows:
+            avail_sensor = AvailabilitySensor(
+                mock_coordinator, "Test Group", "test_group", "test_entry_id", window
+            )
+            avail_sensor.hass = mock_hass
+            per_device = avail_sensor.extra_state_attributes["per_device"]
+            for eid, entry in rel.items():
+                assert entry["availability"][window] == per_device.get(eid)
+
+    def test_reliability_is_unrecorded(self):
+        """reliability must be unrecorded (write-amp guard)."""
+        assert "reliability" in GroupSummarySensor._unrecorded_attributes
+
     def test_battery_enabled_false_when_threshold_zero(
         self, mock_hass, mock_config_data
     ):
@@ -3126,6 +3210,10 @@ class TestMTTRSensor:
             mock_coordinator, "Test Group", "test_group", "test_entry_id"
         )
         assert sensor.entity_registry_enabled_default is False
+
+    def test_per_device_unrecorded(self):
+        """per_device carries drifting mttr_minutes — must not be recorded (0.8.2)."""
+        assert "per_device" in MTTRSensor._unrecorded_attributes
 
     def test_native_value_none_without_events(self, mock_coordinator):
         sensor = MTTRSensor(

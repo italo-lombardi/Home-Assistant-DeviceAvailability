@@ -601,3 +601,14 @@ of a **non-negative, in-window** downtime. The rules below all serve it:
   its (never-observed-unsuppressed) outage is dropped and MTBF/MTTR return to `None`
   until the next real outage. That is correct, not a regression: nothing was
   observed after the reset.
+
+**Where the per-entity numbers surface.** The MTBF and MTTR sensors stay
+disabled by default. The same per-entity values — `offline_events`, `mtbf_hours`,
+`mttr_minutes`, plus availability % per configured window — are also published on
+the always-enabled **Group Summary** sensor's `reliability` attribute (keyed by
+entity id, non-essential excluded, suppressed included — identical membership to
+the MTBF/MTTR sensors). This is pure exposure: the numbers come from the same
+`reliability_stats()` computation, so they match the dedicated sensors exactly and
+no reliability math changed. The attribute is unrecorded; only a new offline event
+(not per-tick uptime drift) refreshes the live value, so it stays current within
+one event without adding recorder rows. The **Reliability Table card** reads it.

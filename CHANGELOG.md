@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.8.2] - 2026-12-06
+
+### Added
+- **Reliability Table card — per-entity offline events, MTBF, MTTR, and availability % in one table.** A new companion card (`type: custom:entity-availability-reliability-card`, shipped in the same bundle as the main card — no extra install) renders one row per entity in a group. Columns, in order: Sensor, one per shown availability window, Offline events, MTBF, MTTR. It reads a new `reliability` attribute on the always-enabled **Group Summary** sensor, so you get the per-entity numbers **without enabling the diagnostic MTBF/MTTR sensors** — the data was always computed every tick; it just had no always-on surface until now. The card mirrors the main card's controls: a `sort_by` dropdown (most-failures-first, name, offline-events, MTBF, or MTTR; non-essential entities always last) and the same High≥/Mid≥/Low-below availability threshold + color block (sharing the `availability_thresholds` / `availability_colors` config keys). The visual editor adds one checkbox per configured availability window to show or hide that column. Device-collapsed rows expand to one sub-row per member entity. Non-essential entities are excluded (same rule as the MTBF/MTTR sensors); suppressed entities are included. Single groups only in this release — combined groups are planned. The existing Entity Availability card is unchanged.
+- **`reliability` attribute on the Group Summary sensor.** `{entity_id: {offline_events, mtbf_hours, mttr_minutes, availability: {window: percent}}}` for every essential entity, over the group's configured availability windows. The numbers are identical to the MTBF/MTTR and availability-window sensors (same `reliability_stats()` / availability computation — no new logic). The attribute is unrecorded, and a compact event-driven signature (per-entity `offline_events` only) is folded into the write-dedup comparison so a new outage refreshes the live value promptly while per-tick uptime drift never forces a redundant recorder write.
+
+### Fixed
+- **MTTR sensor no longer writes a recorder row every tick.** The MTTR sensor's `per_device` attribute carries `mttr_minutes`, which drifts as outages complete, but — unlike the MTBF sensor — it was never marked unrecorded, so every enabled MTTR sensor stored a fresh per-device attributes row on nearly every coordinator tick. It is now unrecorded (matching the MTBF sensor), removing the redundant writes. The sensor's state value is unchanged. One benign nuance, identical to the long-standing MTBF behavior: because `per_device` is now excluded from the write-dedup comparison and MTTR's state is flat between recoveries, a per-entity `mttr_minutes` can briefly show its previous value on the live state if a recovery doesn't change the group mean — it refreshes on the next write. This affects only the disabled-by-default MTTR sensor's diagnostic attribute; the new Reliability Table card reads the always-on Group Summary surface, which is not affected. Affects only installs that enabled the MTTR sensor.
+
 ## [0.8.1] - 2026-11-30
 
 ### Performance
