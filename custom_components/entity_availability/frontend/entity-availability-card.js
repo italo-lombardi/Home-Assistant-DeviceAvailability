@@ -818,6 +818,65 @@ const baseStyles = css`
   .entity-detail-member {
     padding-left: 12px;
   }
+
+  /* Suppression / action controls — shared so both the dashboard card and the
+     reliability card can render the per-row bell and the group action footer.
+     The main card KEEPS its own identical copies in cardStyles; these are the
+     copies the reliability card composes in via [Base.styles, relStyles]. */
+  .entity-suppress-btn {
+    margin-left: auto;
+    background: none;
+    border: none;
+    padding: 2px 4px;
+    cursor: pointer;
+    color: var(--secondary-text-color);
+    display: flex;
+    align-items: center;
+    border-radius: 4px;
+    flex-shrink: 0;
+  }
+
+  .entity-suppress-btn.suppressed {
+    color: var(--warning-color, #ff9800);
+  }
+
+  .entity-suppress-btn:hover {
+    background: var(--secondary-background-color);
+  }
+
+  .actions-section {
+    padding: 8px 16px 12px;
+    display: flex;
+    justify-content: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .action-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 14px;
+    border: none;
+    border-radius: 4px;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: opacity 0.2s;
+  }
+
+  .action-btn:hover { opacity: 0.85; }
+  .action-btn:active { opacity: 0.7; }
+
+  .action-btn.suppress {
+    background-color: var(--primary-color, #03a9f4);
+    color: var(--text-primary-color, #fff);
+  }
+
+  .action-btn.unsuppress {
+    background-color: var(--secondary-background-color, #e0e0e0);
+    color: var(--primary-text-color, #212121);
+  }
 `;
 
 // Shared row/detail/tooltip/header engine. Both the dashboard card and the
@@ -1345,6 +1404,127 @@ class EntityAvailabilityCardBase extends LitElement {
       : `sensor.${prefix}_group_summary`;
     return this._getEntity(sensorId);
   }
+
+  _renderActions(prefix) {
+    const includeNE = this._config.show_non_essential_stats === true;
+    return html`
+      <div class="divider"></div>
+      <div class="actions-section">
+        <button class="action-btn suppress" title="Suppress all degraded entities (offline, stale, poor signal${includeNE ? ", including Non-Essential" : ""}) for 60 minutes" @click=${this._handleSuppressAll}>
+          Suppress All Degraded
+        </button>
+        <button class="action-btn suppress" title="Suppress all currently offline entities${includeNE ? " (including Non-Essential)" : ""} for 60 minutes" @click=${this._handleSuppressOffline}>
+          Suppress Offline
+        </button>
+        <button class="action-btn unsuppress" title="Remove suppression from all entities${includeNE ? " (including Non-Essential)" : ""} in this group" @click=${this._handleUnsuppressAll}>
+          Unsuppress All
+        </button>
+      </div>
+    `;
+  }
+
+  async _handleToggleSuppress(e, entityId, isSuppressed) {
+    e.stopPropagation();
+    const group = this._resolveGroupId();
+    if (isSuppressed) {
+      await this.hass.callService("entity_availability", "unsuppress", { entity_id: entityId, ...(group ? { group } : {}) });
+    } else {
+      await this.hass.callService("entity_availability", "suppress_indefinitely", { entity_id: entityId, ...(group ? { group } : {}) });
+    }
+  }
+
+  // Build entity_id → entry_id map from the combined groups dict.
+  // Single card: returns {_default: entryId} — all entities use the same group.
+  _buildEntityGroupMap() {
+    const isCombined = this._isCombinedGroup();
+    if (!isCombined) {
+      return { _default: this._resolveGroupId() };
+    }
+    const summary = this._getGroupSummary();
+    const groups = summary?.attributes?.groups || {};
+    const rowMembers = summary?.attributes?.row_members || {};
+    const map = {};
+    for (const [entryId, g] of Object.entries(groups)) {
+      for (const list of ["offline_entities", "offline_entities_non_essential",
+          "stale_entities", "stale_entities_non_essential",
+          "poor_signal_entities", "poor_signal_entities_non_essential",
+          "low_battery_entities", "low_battery_entities_non_essential"]) {
+        for (const eid of (g[list] || [])) {
+          if (!(eid in map)) map[eid] = entryId;
+          // Also map all members of a collapsed row to the same group
+          for (const member of (rowMembers[eid] || [])) {
+            if (!(member in map)) map[member] = entryId;
+          }
+        }
+      }
+    }
+    return map;
+  }
+
+  async _suppressEntities(entityIds, groupMap) {
+    const summary = this._getGroupSummary();
+    const rowMembers = summary?.attributes?.row_members || {};
+    // Expand collapsed rows: if a representative has members, suppress all of them
+    // so the whole device row clears, not just the representative.
+    const expanded = [...new Set(
+      entityIds.flatMap(eid => rowMembers[eid]?.length > 1 ? rowMembers[eid] : [eid])
+    )];
+    for (const entityId of expanded) {
+      const group = groupMap._default ?? groupMap[entityId] ?? null;
+      await this.hass.callService("entity_availability", "suppress", {
+        entity_id: entityId,
+        ...(group ? { group } : {}),
+        duration: 60,
+      });
+    }
+  }
+
+  async _handleSuppressAll(e) {
+    e.stopPropagation();
+    const groupMap = this._buildEntityGroupMap();
+    const summary = this._getGroupSummary();
+    const attrs = summary?.attributes || {};
+    const includeNE = this._config.show_non_essential_stats === true;
+    const ids = [
+      ...(attrs.offline_entities || []),
+      ...(attrs.stale_entities || []),
+      ...(attrs.poor_signal_entities || []),
+      ...(attrs.low_battery_entities || []),
+      ...(includeNE ? (attrs.offline_entities_non_essential || []) : []),
+      ...(includeNE ? (attrs.stale_entities_non_essential || []) : []),
+      ...(includeNE ? (attrs.poor_signal_entities_non_essential || []) : []),
+      ...(includeNE ? (attrs.low_battery_entities_non_essential || []) : []),
+    ];
+    await this._suppressEntities([...new Set(ids)], groupMap);
+  }
+
+  async _handleSuppressOffline(e) {
+    e.stopPropagation();
+    const groupMap = this._buildEntityGroupMap();
+    const summary = this._getGroupSummary();
+    const attrs = summary?.attributes || {};
+    const includeNE = this._config.show_non_essential_stats === true;
+    const ids = [
+      ...(attrs.offline_entities || []),
+      ...(includeNE ? (attrs.offline_entities_non_essential || []) : []),
+    ];
+    await this._suppressEntities([...new Set(ids)], groupMap);
+  }
+
+  async _handleUnsuppressAll(e) {
+    e.stopPropagation();
+    const isCombined = this._isCombinedGroup();
+    const group = isCombined ? null : this._resolveGroupId();
+    const summary = this._getGroupSummary();
+    const attrs = summary?.attributes || {};
+    const ids = attrs.entities || [];
+    for (const entityId of ids) {
+      await this.hass.callService("entity_availability", "unsuppress", {
+        entity_id: entityId,
+        ...(group ? { group } : {}),
+      });
+    }
+  }
 }
 
 class EntityAvailabilityCard extends EntityAvailabilityCardBase {
@@ -1870,24 +2050,6 @@ class EntityAvailabilityCard extends EntityAvailabilityCardBase {
     `;
   }
 
-  _renderActions(prefix) {
-    const includeNE = this._config.show_non_essential_stats === true;
-    return html`
-      <div class="divider"></div>
-      <div class="actions-section">
-        <button class="action-btn suppress" title="Suppress all degraded entities (offline, stale, poor signal${includeNE ? ", including Non-Essential" : ""}) for 60 minutes" @click=${this._handleSuppressAll}>
-          Suppress All Degraded
-        </button>
-        <button class="action-btn suppress" title="Suppress all currently offline entities${includeNE ? " (including Non-Essential)" : ""} for 60 minutes" @click=${this._handleSuppressOffline}>
-          Suppress Offline
-        </button>
-        <button class="action-btn unsuppress" title="Remove suppression from all entities${includeNE ? " (including Non-Essential)" : ""} in this group" @click=${this._handleUnsuppressAll}>
-          Unsuppress All
-        </button>
-      </div>
-    `;
-  }
-
   _renderAffectedAreas(prefix) {
     const sensor = this._getEntity(`sensor.${prefix}_affected_areas`);
     if (!sensor || sensor.state === "None" || sensor.state === "unavailable" || sensor.state === "unknown") {
@@ -1952,109 +2114,6 @@ class EntityAvailabilityCard extends EntityAvailabilityCardBase {
     ];
     if (this._config.show_affected_areas) ids.push(`sensor.${prefix}_affected_areas`);
     return ids;
-  }
-
-  async _handleToggleSuppress(e, entityId, isSuppressed) {
-    e.stopPropagation();
-    const group = this._resolveGroupId();
-    if (isSuppressed) {
-      await this.hass.callService("entity_availability", "unsuppress", { entity_id: entityId, ...(group ? { group } : {}) });
-    } else {
-      await this.hass.callService("entity_availability", "suppress_indefinitely", { entity_id: entityId, ...(group ? { group } : {}) });
-    }
-  }
-
-  // Build entity_id → entry_id map from the combined groups dict.
-  // Single card: returns {_default: entryId} — all entities use the same group.
-  _buildEntityGroupMap() {
-    const isCombined = this._isCombinedGroup();
-    if (!isCombined) {
-      return { _default: this._resolveGroupId() };
-    }
-    const summary = this._getGroupSummary();
-    const groups = summary?.attributes?.groups || {};
-    const rowMembers = summary?.attributes?.row_members || {};
-    const map = {};
-    for (const [entryId, g] of Object.entries(groups)) {
-      for (const list of ["offline_entities", "offline_entities_non_essential",
-          "stale_entities", "stale_entities_non_essential",
-          "poor_signal_entities", "poor_signal_entities_non_essential",
-          "low_battery_entities", "low_battery_entities_non_essential"]) {
-        for (const eid of (g[list] || [])) {
-          if (!(eid in map)) map[eid] = entryId;
-          // Also map all members of a collapsed row to the same group
-          for (const member of (rowMembers[eid] || [])) {
-            if (!(member in map)) map[member] = entryId;
-          }
-        }
-      }
-    }
-    return map;
-  }
-
-  async _suppressEntities(entityIds, groupMap) {
-    const summary = this._getGroupSummary();
-    const rowMembers = summary?.attributes?.row_members || {};
-    // Expand collapsed rows: if a representative has members, suppress all of them
-    // so the whole device row clears, not just the representative.
-    const expanded = [...new Set(
-      entityIds.flatMap(eid => rowMembers[eid]?.length > 1 ? rowMembers[eid] : [eid])
-    )];
-    for (const entityId of expanded) {
-      const group = groupMap._default ?? groupMap[entityId] ?? null;
-      await this.hass.callService("entity_availability", "suppress", {
-        entity_id: entityId,
-        ...(group ? { group } : {}),
-        duration: 60,
-      });
-    }
-  }
-
-  async _handleSuppressAll(e) {
-    e.stopPropagation();
-    const groupMap = this._buildEntityGroupMap();
-    const summary = this._getGroupSummary();
-    const attrs = summary?.attributes || {};
-    const includeNE = this._config.show_non_essential_stats === true;
-    const ids = [
-      ...(attrs.offline_entities || []),
-      ...(attrs.stale_entities || []),
-      ...(attrs.poor_signal_entities || []),
-      ...(attrs.low_battery_entities || []),
-      ...(includeNE ? (attrs.offline_entities_non_essential || []) : []),
-      ...(includeNE ? (attrs.stale_entities_non_essential || []) : []),
-      ...(includeNE ? (attrs.poor_signal_entities_non_essential || []) : []),
-      ...(includeNE ? (attrs.low_battery_entities_non_essential || []) : []),
-    ];
-    await this._suppressEntities([...new Set(ids)], groupMap);
-  }
-
-  async _handleSuppressOffline(e) {
-    e.stopPropagation();
-    const groupMap = this._buildEntityGroupMap();
-    const summary = this._getGroupSummary();
-    const attrs = summary?.attributes || {};
-    const includeNE = this._config.show_non_essential_stats === true;
-    const ids = [
-      ...(attrs.offline_entities || []),
-      ...(includeNE ? (attrs.offline_entities_non_essential || []) : []),
-    ];
-    await this._suppressEntities([...new Set(ids)], groupMap);
-  }
-
-  async _handleUnsuppressAll(e) {
-    e.stopPropagation();
-    const isCombined = this._isCombinedGroup();
-    const group = isCombined ? null : this._resolveGroupId();
-    const summary = this._getGroupSummary();
-    const attrs = summary?.attributes || {};
-    const ids = attrs.entities || [];
-    for (const entityId of ids) {
-      await this.hass.callService("entity_availability", "unsuppress", {
-        entity_id: entityId,
-        ...(group ? { group } : {}),
-      });
-    }
   }
 }
 
@@ -2581,14 +2640,14 @@ class EntityAvailabilityReliabilityCard extends EntityAvailabilityCardBase {
           .replace("sensor.entity_availability_", "")
           .replace("_group_summary", "")
       : "my_devices";
-    return { group, show_availability_colors: true, sort_by: "status", entity_detail: "off" };
+    return { group, show_availability_colors: true, sort_by: "status", entity_detail: "off", show_offline_events: true, show_mtbf: true, show_mttr: true, show_suppress_toggle: false, show_actions: false };
   }
 
   setConfig(config) {
     if (!config.group) {
       throw new Error("You must define a 'group' in the card configuration.");
     }
-    this._config = { show_availability_colors: true, sort_by: "status", entity_detail: "off", ...config };
+    this._config = { show_availability_colors: true, sort_by: "status", entity_detail: "off", show_offline_events: true, show_mtbf: true, show_mttr: true, show_suppress_toggle: false, show_actions: false, ...config };
   }
 
   getCardSize() {
@@ -2671,6 +2730,21 @@ class EntityAvailabilityReliabilityCard extends EntityAvailabilityCardBase {
     });
   }
 
+  // Total column count for header/group/empty-state colspan: name + shown
+  // windows + each optional metric column that is enabled + the suppress bell.
+  // Single source of truth so the header row, group-header rows, inline-detail
+  // row and empty-state row never drift from the actual <td> count.
+  _colCount(windowKeys) {
+    return (
+      1 +
+      windowKeys.length +
+      (this._config.show_offline_events ? 1 : 0) +
+      (this._config.show_mtbf ? 1 : 0) +
+      (this._config.show_mttr ? 1 : 0) +
+      (this._config.show_suppress_toggle ? 1 : 0)
+    );
+  }
+
   // One table row per entity id. Column order: Name | <windows> | Offline | MTBF | MTTR.
   // Shares the main card's row engine: status dot, non-essential icon, click →
   // more-info, and the entity_detail tooltip/inline popup (item comes from the
@@ -2690,7 +2764,8 @@ class EntityAvailabilityReliabilityCard extends EntityAvailabilityCardBase {
     const dotColor = item ? item.dotColor : "grey";
     const isNE = item ? item.isNonEssential : false;
     const detail = this._config.entity_detail || "off";
-    const colCount = 4 + windowKeys.length;
+    const colCount = this._colCount(windowKeys);
+    const isSuppressed = item ? item.isSuppressed : false;
     return html`<tr
         class="rel-row"
         tabindex="0"
@@ -2708,9 +2783,12 @@ class EntityAvailabilityReliabilityCard extends EntityAvailabilityCardBase {
         </span>
       </td>
       ${availCells}
-      <td class="rel-num">${_REL_FMT.count(r.offline_events)}</td>
-      <td class="rel-num">${_REL_FMT.hours(r.mtbf_hours)}</td>
-      <td class="rel-num">${_REL_FMT.minutes(r.mttr_minutes)}</td>
+      ${this._config.show_offline_events ? html`<td class="rel-num">${_REL_FMT.count(r.offline_events)}</td>` : nothing}
+      ${this._config.show_mtbf ? html`<td class="rel-num">${_REL_FMT.hours(r.mtbf_hours)}</td>` : nothing}
+      ${this._config.show_mttr ? html`<td class="rel-num">${_REL_FMT.minutes(r.mttr_minutes)}</td>` : nothing}
+      ${this._config.show_suppress_toggle
+        ? html`<td class="rel-num"><button class="entity-suppress-btn ${isSuppressed ? "suppressed" : ""}" title="${isSuppressed ? "Unsuppress" : "Suppress indefinitely"}" @click=${(e) => this._handleToggleSuppress(e, eid, isSuppressed)}><ha-icon icon="${isSuppressed ? "mdi:bell-off" : "mdi:bell-off-outline"}" style="--mdc-icon-size:16px"></ha-icon></button></td>`
+        : nothing}
     </tr>${detail === "inline" && item
       ? html`<tr class="rel-detail-row"><td colspan=${colCount}>${this._renderDetailInline(item, suppressedUntilMap)}</td></tr>`
       : nothing}`;
@@ -2735,7 +2813,7 @@ class EntityAvailabilityReliabilityCard extends EntityAvailabilityCardBase {
     const nonEssential = attrs.non_essential_entities || [];
     const suppressedUntil = attrs.suppressed_until || {};
     const windowKeys = this._shownWindows(reliability);
-    const colCount = 4 + windowKeys.length; // name + windows + offline + mtbf + mttr
+    const colCount = this._colCount(windowKeys); // name + windows + optional metrics + bell
 
     // Header status, derived exactly like the main card's non-combined path so
     // the dot/right-side text read identically for the same group.
@@ -2826,11 +2904,12 @@ class EntityAvailabilityReliabilityCard extends EntityAvailabilityCardBase {
         <table class="rel-table">
           <thead>
             <tr>
-              <th class="rel-name">Sensor</th>
+              <th class="rel-name">Entity</th>
               ${windowKeys.map((w) => html`<th class="rel-num">${this._windowLabel(w)}</th>`)}
-              <th class="rel-num">Offline events</th>
-              <th class="rel-num">MTBF</th>
-              <th class="rel-num">MTTR</th>
+              ${this._config.show_offline_events ? html`<th class="rel-num">Offline events</th>` : nothing}
+              ${this._config.show_mtbf ? html`<th class="rel-num">MTBF</th>` : nothing}
+              ${this._config.show_mttr ? html`<th class="rel-num">MTTR</th>` : nothing}
+              ${this._config.show_suppress_toggle ? html`<th class="rel-num"></th>` : nothing}
             </tr>
           </thead>
           <tbody>
@@ -2838,6 +2917,7 @@ class EntityAvailabilityReliabilityCard extends EntityAvailabilityCardBase {
           </tbody>
         </table>
       </div>
+      ${this._config.show_actions ? this._renderActions(`entity_availability_${this._config.group}`) : nothing}
     </ha-card>`;
   }
 
@@ -2848,6 +2928,7 @@ class EntityAvailabilityReliabilityCard extends EntityAvailabilityCardBase {
       .rel-wrap { padding: 8px 12px 12px; }
       .rel-table { width: 100%; border-collapse: collapse; font-size: 0.9em; }
       .rel-table th, .rel-table td { padding: 4px 8px; text-align: left; border-bottom: 1px solid var(--divider-color, #e0e0e0); }
+      .rel-table th { font-size: 11px; font-weight: 600; color: var(--eac-text-secondary); text-transform: uppercase; letter-spacing: 0.5px; }
       .rel-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
       .rel-name { overflow-wrap: anywhere; word-break: break-word; }
       .rel-name-cell { display: inline-flex; align-items: center; gap: 8px; }
@@ -3027,6 +3108,54 @@ class EntityAvailabilityReliabilityCardEditor extends LitElement {
         Color availability cells
       </label>
 
+      <label class="rel-editor-row">
+        <ha-switch
+          data-key="show_offline_events"
+          .checked=${this._config.show_offline_events !== false}
+          @change=${this._valueChanged}
+        ></ha-switch>
+        Offline events column
+      </label>
+      <div class="rel-help">Number of times each device went offline over the observed period.</div>
+
+      <label class="rel-editor-row">
+        <ha-switch
+          data-key="show_mtbf"
+          .checked=${this._config.show_mtbf !== false}
+          @change=${this._valueChanged}
+        ></ha-switch>
+        MTBF column
+      </label>
+      <div class="rel-help">Mean Time Between Failures — average uptime between outages. Higher is more reliable. (No MTBF/MTTR sensor needs to be enabled — the data comes from the always-on Group Summary sensor.)</div>
+
+      <label class="rel-editor-row">
+        <ha-switch
+          data-key="show_mttr"
+          .checked=${this._config.show_mttr !== false}
+          @change=${this._valueChanged}
+        ></ha-switch>
+        MTTR column
+      </label>
+      <div class="rel-help">Mean Time To Recovery — average length of an outage. Lower recovers faster.</div>
+
+      <label class="rel-editor-row">
+        <ha-switch
+          data-key="show_suppress_toggle"
+          .checked=${this._config.show_suppress_toggle === true}
+          @change=${this._valueChanged}
+        ></ha-switch>
+        Per-row suppress bell
+      </label>
+
+      <label class="rel-editor-row">
+        <ha-switch
+          data-key="show_actions"
+          .checked=${this._config.show_actions === true}
+          @change=${this._valueChanged}
+        ></ha-switch>
+        Group action buttons
+      </label>
+
       ${colorsOn && windows.length ? html`
       <div class="threshold-section">
         <label>Availability Colors & Thresholds</label>
@@ -3067,6 +3196,7 @@ class EntityAvailabilityReliabilityCardEditor extends LitElement {
       .rel-editor > label { font-weight: 500; }
       .rel-editor select, .rel-editor input[type="text"] { padding: 6px; }
       .rel-editor-row { display: flex; align-items: center; gap: 8px; font-weight: 400; }
+      .rel-help { font-size: 0.85em; color: var(--secondary-text-color); margin: -2px 0 2px 0; }
       .rel-window-cols { display: flex; flex-direction: column; gap: 4px; padding: 4px 0 4px 8px; }
       .threshold-section { display: flex; flex-direction: column; gap: 6px; padding-top: 4px; border-top: 1px solid var(--divider-color, #e0e0e0); }
       .threshold-section > label { font-weight: 500; }
