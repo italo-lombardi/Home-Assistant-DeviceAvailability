@@ -4,7 +4,7 @@
  * Keep CARD_VERSION in sync with manifest.json "version".
  */
 
-const CARD_VERSION = "0.7.1";
+const CARD_VERSION = "0.8.2";
 
 console.info(
   `%c ENTITY-AVAILABILITY-CARD %c v${CARD_VERSION} %c — github.com/italo-lombardi `,
@@ -18,6 +18,13 @@ window.customCards.push({
   type: "entity-availability-card",
   name: "Entity Availability Card",
   description: "Dashboard-style entity health monitoring with availability bars and entity list.",
+  preview: true,
+  documentationURL: "https://github.com/italo-lombardi/Home-Assistant-EntityAvailability",
+});
+window.customCards.push({
+  type: "entity-availability-reliability-card",
+  name: "Entity Availability Reliability Table",
+  description: "Per-entity reliability table: offline events, MTBF, MTTR and availability % per window.",
   preview: true,
   documentationURL: "https://github.com/italo-lombardi/Home-Assistant-EntityAvailability",
 });
@@ -686,7 +693,841 @@ const _collapsedCounts = (memberCount, offlineMemberCount) => {
   return { offlineCount, onlineCount };
 };
 
-class EntityAvailabilityCard extends LitElement {
+// Shared style selectors used by BOTH the main card and the reliability card:
+// header (status icon + title + right-side status), per-row status dot, the
+// non-essential icon, and the tooltip/inline detail popup. The main card keeps
+// its own full `cardStyles` (which already includes these); the reliability card
+// composes these via [EntityAvailabilityCardBase.styles, relStyles].
+const baseStyles = css`
+  :host {
+    --eac-green: #4caf50;
+    --eac-yellow: #ff9800;
+    --eac-red: #f44336;
+    --eac-text-primary: var(--primary-text-color, #212121);
+    --eac-text-secondary: var(--secondary-text-color, #727272);
+    --eac-divider: var(--divider-color, rgba(0, 0, 0, 0.12));
+    --eac-bar-bg: var(--disabled-color, #bdbdbd);
+  }
+
+  ha-card {
+    overflow: visible;
+  }
+
+  .card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 16px 16px 12px;
+  }
+
+  .header-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .header-icon {
+    --mdc-icon-size: 24px;
+    flex-shrink: 0;
+  }
+
+  .group-title {
+    font-size: 16px;
+    font-weight: 500;
+    color: var(--eac-text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .header-right {
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--eac-text-secondary);
+    white-space: nowrap;
+    margin-left: 12px;
+  }
+
+  .entity-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+
+  .entity-dot.green { background-color: var(--eac-green); }
+  .entity-dot.red { background-color: var(--eac-red); }
+  .entity-dot.yellow { background-color: var(--eac-yellow); }
+  .entity-dot.grey { background-color: var(--eac-bar-bg); }
+
+  .non-essential-icon {
+    --mdc-icon-size: 14px;
+    flex-shrink: 0;
+    margin-right: -2px;
+  }
+
+  .entity-detail-inline {
+    width: 100%;
+    flex-basis: 100%;
+    padding: 2px 0 6px 20px;
+    font-size: 12px;
+    border-bottom: 1px solid var(--eac-divider);
+    margin-bottom: 2px;
+  }
+
+  .entity-detail-inline .entity-tooltip-row {
+    padding: 1px 0;
+  }
+
+  .entity-tooltip-row {
+    display: flex;
+    gap: 6px;
+    padding: 1px 0;
+  }
+
+  .entity-tooltip-label {
+    color: var(--secondary-text-color, #727272);
+    min-width: 80px;
+    flex-shrink: 0;
+  }
+
+  .entity-tooltip-value {
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 260px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .entity-detail-members-header {
+    margin-top: 4px;
+    padding-top: 4px;
+    border-top: 1px solid var(--eac-divider);
+  }
+
+  .entity-detail-members-header .entity-tooltip-label {
+    color: var(--secondary-text-color, #727272);
+    font-weight: 600;
+    text-transform: uppercase;
+    font-size: 11px;
+    letter-spacing: 0.04em;
+  }
+
+  .entity-detail-member {
+    padding-left: 12px;
+  }
+
+  /* Suppression / action controls — shared so both the dashboard card and the
+     reliability card can render the per-row bell and the group action footer.
+     The main card KEEPS its own identical copies in cardStyles; these are the
+     copies the reliability card composes in via [Base.styles, relStyles]. */
+  .entity-suppress-btn {
+    margin-left: auto;
+    background: none;
+    border: none;
+    padding: 2px 4px;
+    cursor: pointer;
+    color: var(--secondary-text-color);
+    display: flex;
+    align-items: center;
+    border-radius: 4px;
+    flex-shrink: 0;
+  }
+
+  .entity-suppress-btn.suppressed {
+    color: var(--warning-color, #ff9800);
+  }
+
+  .entity-suppress-btn:hover {
+    background: var(--secondary-background-color);
+  }
+
+  .actions-section {
+    padding: 8px 16px 12px;
+    display: flex;
+    justify-content: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .action-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 14px;
+    border: none;
+    border-radius: 4px;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: opacity 0.2s;
+  }
+
+  .action-btn:hover { opacity: 0.85; }
+  .action-btn:active { opacity: 0.7; }
+
+  .action-btn.suppress {
+    background-color: var(--primary-color, #03a9f4);
+    color: var(--text-primary-color, #fff);
+  }
+
+  .action-btn.unsuppress {
+    background-color: var(--secondary-background-color, #e0e0e0);
+    color: var(--primary-text-color, #212121);
+  }
+`;
+
+// Shared row/detail/tooltip/header engine. Both the dashboard card and the
+// reliability table card extend this so there is exactly one copy of the logic.
+class EntityAvailabilityCardBase extends LitElement {
+  static get styles() {
+    return baseStyles;
+  }
+
+  _renderHeader(title, statusColor, statusText) {
+    return html`
+      <div class="card-header">
+        <div class="header-left">
+          <ha-icon
+            class="header-icon"
+            icon="${STATUS_ICONS[statusColor]}"
+            style="color: ${STATUS_COLORS[statusColor]}"
+          ></ha-icon>
+          <span class="group-title">${title}</span>
+        </div>
+        <div class="header-right">${statusText}</div>
+      </div>
+    `;
+  }
+
+  _buildEntityItems(entities, batteryLevels, staleEntities, offlineSince, suppressedUntil, lowBatteryEntities = [], displayNames = {}, nonEssentialEntities = [], nonEssentialOfflineEntities = [], staleEntitiesNonEssential = [], signalEnabled = false, signalLevels = {}, poorSignalEntities = [], signalUnits = {}, okSignalEntities = [], rowEntityIds = {}, rowMembers = {}, sort = true) {
+    const monitoredOfflineEntities = this._getOfflineEntityIds();
+    const items = entities.map((rowKey) => {
+      const entityId = rowEntityIds[rowKey] || rowKey;
+      const members = rowMembers[rowKey] || null;
+      const memberCount = members ? members.length : 1;
+      const deviceId = memberCount > 1 ? (this.hass.entities?.[entityId]?.device_id ?? null) : null;
+      const state = this.hass.states[entityId];
+      const friendlyName = displayNames[rowKey] || state?.attributes?.friendly_name || entityId.split(".").pop();
+      // Derive per-flag status by scanning the row's MEMBERS, not just the
+      // representative entity id. A collapsed row's members are same-tier
+      // (collapse_key buckets by device_id + non_essential), so scanning any
+      // member is safe; scanning the rep alone drops a non-rep member that is
+      // offline/stale/etc. under an otherwise-OK representative.
+      const scanIds = members || [entityId];
+      const inAny = (list) => scanIds.some((id) => list.includes(id));
+      const isOffline = inAny(monitoredOfflineEntities) || inAny(nonEssentialOfflineEntities);
+      const isStale = inAny(staleEntities) || inAny(staleEntitiesNonEssential);
+      const isSuppressed = rowKey in suppressedUntil || entityId in suppressedUntil;
+      const isNonEssential = inAny(nonEssentialEntities);
+      // Value reads prefer the rep key, then fall back to the first member that
+      // has a value — so a member-scanned flag (isLowBattery/isPoorSignal) can't
+      // show its status with an empty cell when the flagged member isn't the rep
+      // (reachable on a same-tier severity tie where the tiebreak picks a
+      // different rep). memberVal keeps value and flag pointing at one member.
+      const memberVal = (map) => {
+        for (const id of scanIds) {
+          if (map[id] != null) return map[id];
+        }
+        return null;
+      };
+      const battery = batteryLevels[rowKey] ?? batteryLevels[entityId] ?? memberVal(batteryLevels);
+      const isLowBattery = inAny(lowBatteryEntities);
+      const signalLevel = signalEnabled ? (signalLevels[rowKey] ?? signalLevels[entityId] ?? memberVal(signalLevels)) : null;
+      const signalUnit = signalEnabled ? (signalUnits[rowKey] ?? signalUnits[entityId] ?? memberVal(signalUnits) ?? "") : null;
+      const isPoorSignal = signalEnabled && inAny(poorSignalEntities);
+      const isOkSignal = signalEnabled && inAny(okSignalEntities);
+
+      let dotColor = "green";
+      let status = "Online";
+
+      if (isSuppressed) {
+        dotColor = "green";
+        status = "Suppressed";
+      } else if (isOffline) {
+        dotColor = "red";
+        const since = offlineSince[rowKey] || offlineSince[entityId];
+        if (since) {
+          const diff = Date.now() - new Date(since).getTime();
+          const minutes = Math.floor(diff / 60000);
+          if (minutes < 1) status = "just now";
+          else if (minutes < 60) status = `${minutes} minute${minutes === 1 ? "" : "s"}`;
+          else {
+            const hours = Math.floor(minutes / 60);
+            if (hours < 24) status = `${hours} hour${hours === 1 ? "" : "s"}`;
+            else {
+              const days = Math.floor(hours / 24);
+              status = `${days} day${days === 1 ? "" : "s"}`;
+            }
+          }
+        } else {
+          status = "Offline";
+        }
+      } else if (isNonEssential) {
+        if (isStale) {
+          dotColor = "yellow";
+          status = "Stale";
+        } else if (isLowBattery) {
+          dotColor = "yellow";
+          status = "Low Battery";
+        } else if (isPoorSignal) {
+          dotColor = "yellow";
+          status = "Poor Signal";
+        } else {
+          dotColor = "green";
+          status = "Online";
+        }
+      } else if (isStale) {
+        dotColor = "grey";
+        status = "Stale";
+      } else if (isLowBattery) {
+        dotColor = "yellow";
+        status = "Low Battery";
+      } else if (isPoorSignal) {
+        dotColor = "yellow";
+        status = "Poor Signal";
+      }
+
+      // Offline member tally for the collapsed-row condition string, computed
+      // here from the SAME two lists isOffline used (essential + NE), so the
+      // "N offline" count can't disagree with the row's own offline dot.
+      // ponytail: the backend offline lists are rep-collapsed (one entity id per
+      // device, see _collapsed_match), so a device with 2+ offline members shows
+      // "1 offline" here. Parity with prior behavior (the old members.filter used
+      // the same rep-collapsed set); fix needs a per-row offline count from the
+      // backend if exact multi-member tallies ever matter.
+      const offlineMemberCount = isOffline
+        ? Math.max(
+            scanIds.filter(
+              (id) => monitoredOfflineEntities.includes(id) || nonEssentialOfflineEntities.includes(id),
+            ).length,
+            1,
+          )
+        : 0;
+
+      return { entityId, rowKey, deviceId, memberCount, members, name: friendlyName, dotColor, status, battery, isOffline, offlineMemberCount, isStale, isSuppressed, isNonEssential, signalLevel, signalUnit, isPoorSignal, isOkSignal };
+    });
+
+    // The reliability card does its own sort (via _sortKeys) and only needs the
+    // id→item map, so it passes sort=false to skip the main card's ordering.
+    if (!sort) return items;
+
+    // Normalize signal level to 0–100 quality score (higher = better).
+    // dBm covers Wi-Fi/Zigbee/Z-Wave practical range; % and LQI are already 0–100.
+    // ponytail: single range for all dBm protocols — good enough for sort ordering.
+    const signalQuality = (lvl, unit) => {
+      if (lvl === null || lvl === undefined) return null;
+      if (unit === "%" || unit === "LQI") return lvl;
+      return Math.max(0, Math.min(100, (lvl + 110) * (100 / 80)));
+    };
+
+    // Hoist sort key — invariant across comparisons.
+    // In combined mode, group_sort_by drives entity order too (one control for both);
+    // sort_by is intentionally ignored — the editor does not expose it for combined cards.
+    // "offline_desc" maps to "status" because status-sort puts problems first, matching group sort intent.
+    let sortBy = this._config.sort_by || "status";
+    if (this._isCombinedGroup()) {
+      const g = this._config.group_sort_by || "name_asc";
+      sortBy = g === "name_desc" ? "name_desc" : g === "offline_desc" ? "status" : "name_asc";
+    }
+
+    items.sort((a, b) => {
+      // NE entities always go after essential, but within each tier the same sort applies
+      if (a.isNonEssential !== b.isNonEssential) return a.isNonEssential ? 1 : -1;
+      if (sortBy === "name_asc") {
+        return a.name.localeCompare(b.name);
+      } else if (sortBy === "name_desc") {
+        return b.name.localeCompare(a.name);
+      } else if (sortBy === "battery_asc") {
+        const aBat = a.battery ?? 101;
+        const bBat = b.battery ?? 101;
+        if (aBat !== bBat) return aBat - bBat;
+        return a.name.localeCompare(b.name);
+      } else if (sortBy === "battery_desc") {
+        const aBat = a.battery ?? -1;
+        const bBat = b.battery ?? -1;
+        if (aBat !== bBat) return bBat - aBat;
+        return a.name.localeCompare(b.name);
+      } else if (sortBy === "signal_asc" || sortBy === "signal_desc") {
+        const aQ = signalQuality(a.signalLevel, a.signalUnit);
+        const bQ = signalQuality(b.signalLevel, b.signalUnit);
+        if (aQ === null && bQ === null) return a.name.localeCompare(b.name);
+        if (aQ === null) return 1;
+        if (bQ === null) return -1;
+        const diff = sortBy === "signal_asc" ? aQ - bQ : bQ - aQ;
+        return diff !== 0 ? diff : a.name.localeCompare(b.name);
+      } else {
+        if (a.isOffline && !b.isOffline) return -1;
+        if (!a.isOffline && b.isOffline) return 1;
+        const aDegraded = a.dotColor === "yellow" || a.isStale;
+        const bDegraded = b.dotColor === "yellow" || b.isStale;
+        if (aDegraded && !bDegraded) return -1;
+        if (!aDegraded && bDegraded) return 1;
+        return a.name.localeCompare(b.name);
+      }
+    });
+
+    // Device-collapse is applied by the integration (config option collapse_devices):
+    // the sensor already provides entities_collapsed as the row source, so the card
+    // just renders whatever entities it was given. No client-side collapsing.
+    return items;
+  }
+
+  _isSuppressed(item, suppressedUntilMap) {
+    const key = (item.rowKey != null && item.rowKey in suppressedUntilMap) ? item.rowKey
+      : item.entityId in suppressedUntilMap ? item.entityId : null;
+    return key !== null;
+  }
+
+  _collapsedCondition(item, suppressedUntilMap) {
+    if (this._isSuppressed(item, suppressedUntilMap)) return "Suppressed";
+    if (!item.isOffline) return `${_entityWord(item.memberCount)}: ${item.status}`;
+    const { offlineCount, onlineCount } = _collapsedCounts(item.memberCount, item.offlineMemberCount);
+    const suffix = onlineCount > 0 ? ` · ${_entityWord(onlineCount)}: Online` : "";
+    return `${_entityWord(offlineCount)} offline for ${item.status}${suffix}`;
+  }
+
+  _groupRowFor(item) {
+    if (!this._isCombinedGroup()) return null;
+    const rowGroups = (this._getGroupSummary()?.attributes?.row_groups?.[item.rowKey] || [])
+      .map((g) => String(g ?? "").trim()).filter(Boolean);
+    return rowGroups.length
+      ? { label: rowGroups.length > 1 ? "Groups" : "Group", value: rowGroups.join(", ") }
+      : null;
+  }
+
+  _buildDetailRows(item, suppressedUntilMap) {
+    const entityState = this.hass.states[item.entityId];
+    const lastChanged = this._computeDuration(item.entityId);
+
+    const areaId = this.hass.entities?.[item.entityId]?.area_id;
+    const areaName = areaId ? (this.hass.areas?.[areaId]?.name || null) : null;
+
+    // Combined-only: which source group(s) this row came from. row_groups is
+    // keyed by the same rowKey the row model uses; for a collapsed device the
+    // backend folds all members' groups onto the representative row_key, so the
+    // union shows here too.
+    const groupRow = this._groupRowFor(item);
+
+    const suppressedUntilIso = (item.rowKey != null && item.rowKey in suppressedUntilMap)
+      ? suppressedUntilMap[item.rowKey]
+      : suppressedUntilMap[item.entityId];
+    const suppressedUntil = suppressedUntilIso === null
+      ? "indefinitely"
+      : suppressedUntilIso
+      ? this._formatFutureDate(suppressedUntilIso)
+      : null;
+
+    const isCollapsed = item.memberCount > 1;
+    const deviceName = isCollapsed && item.deviceId
+      ? (this.hass.devices?.[item.deviceId]?.name_by_user || this.hass.devices?.[item.deviceId]?.name || null)
+      : null;
+
+    const identityRow = deviceName
+      ? { label: "Device", value: deviceName }
+      : { label: "Entity ID", value: item.entityId };
+
+    const conditionValue = isCollapsed
+      ? this._collapsedCondition(item, suppressedUntilMap)
+      : this._isSuppressed(item, suppressedUntilMap) ? "Suppressed" : item.isOffline ? `Offline for ${item.status}` : item.status;
+
+    return [
+      identityRow,
+      areaName ? { label: "Area", value: areaName } : null,
+      groupRow,
+      !isCollapsed ? { label: "HA State", value: lastChanged ? `${this._formatStateDisplay(entityState)} · ${lastChanged}` : this._formatStateDisplay(entityState) } : null,
+      { label: "Condition", value: conditionValue },
+      item.battery !== null ? { label: "Battery", value: `${item.battery}%` } : null,
+      item.signalLevel !== null && item.signalLevel !== undefined ? { label: "Signal", value: `${item.signalLevel}${item.signalUnit ? " " + item.signalUnit : ""}${item.isPoorSignal ? " (poor)" : ""}` } : null,
+      suppressedUntil ? { label: "Suppressed", value: suppressedUntil === "indefinitely" ? "Indefinitely" : `until ${suppressedUntil}` } : null,
+    ].filter(Boolean);
+  }
+
+  _renderDetailInline(item, suppressedUntilMap) {
+    const compact = this._config.compact === true;
+    const isCollapsed = item.memberCount > 1;
+    let rows;
+    if (isCollapsed && compact) {
+      const groupRow = this._groupRowFor(item);
+      rows = (groupRow ? [groupRow] : []).concat([
+        { label: "Condition", value: this._collapsedCondition(item, suppressedUntilMap) },
+      ]);
+    } else if (isCollapsed && !compact) {
+      if (!item.members) {
+        console.warn("[EA] collapsed row missing members", item.entityId);
+        rows = [];
+      } else {
+        // Metadata block (Device/Area/Groups/Condition/Battery/Signal) reused
+        // from the tooltip builder, then a Members sub-section with each
+        // member's state. Member labels drop the device-name prefix when the
+        // friendly name carries it, falling back to the full name otherwise.
+        const deviceName = item.deviceId
+          ? (this.hass.devices?.[item.deviceId]?.name_by_user || this.hass.devices?.[item.deviceId]?.name || null)
+          : null;
+        const memberRows = item.members.map((eid) => {
+          const entityState = this.hass.states[eid];
+          const lastChanged = this._computeDuration(eid);
+          const full = entityState?.attributes?.friendly_name || eid.split(".").pop();
+          let label = full;
+          // Only strip the device name when it's a whole-word prefix (next char
+          // is whitespace), so "Balcony" doesn't mangle "Balcony2 Occupancy".
+          if (deviceName && full.length > deviceName.length
+              && full.startsWith(deviceName) && /\s/.test(full[deviceName.length])) {
+            const trimmed = full.slice(deviceName.length).trim();
+            if (trimmed) label = trimmed;
+          }
+          const value = lastChanged
+            ? `${this._formatStateDisplay(entityState)} · ${lastChanged}`
+            : this._formatStateDisplay(entityState);
+          return { label, value, member: true };
+        });
+        rows = [
+          ...this._buildDetailRows(item, suppressedUntilMap),
+          { label: "Members", value: "", header: true },
+          ...memberRows,
+        ];
+      }
+    } else if (compact) {
+      const entityState = this.hass.states[item.entityId];
+      const lastChanged = this._computeDuration(item.entityId);
+      const haStateValue = lastChanged
+        ? `${this._formatStateDisplay(entityState)} · ${lastChanged}`
+        : this._formatStateDisplay(entityState);
+      rows = [{ label: "HA State", value: haStateValue }];
+    } else {
+      rows = this._buildDetailRows(item, suppressedUntilMap);
+    }
+    return html`
+      <div class="entity-detail-inline">
+        ${rows.map((r) => r.header
+          ? html`<div class="entity-tooltip-row entity-detail-members-header"><span class="entity-tooltip-label">${r.label}</span></div>`
+          : html`
+          <div class="entity-tooltip-row ${r.member ? "entity-detail-member" : ""}">
+            <span class="entity-tooltip-label">${r.label}</span>
+            <span class="entity-tooltip-value">${r.value}</span>
+          </div>
+        `)}
+      </div>
+    `;
+  }
+
+  _getOfflineEntityIds() {
+    const isCombined = this._isCombinedGroup();
+    // Single-source: in combined mode read offline_entities off the summary
+    // sensor (same snapshot the row list comes from) instead of the separate
+    // *_offline_entities sensor, which ticks independently and desyncs row dots
+    // from the header count.
+    if (isCombined) {
+      const summary = this._getEntity(
+        `sensor.entity_availability_combined_${this._config.group}_combined_summary`,
+      );
+      const list = summary?.attributes?.offline_entities;
+      return Array.isArray(list) ? list : [];
+    }
+    const prefix = `entity_availability_${this._config.group}`;
+    const entity = this._getEntity(`sensor.${prefix}_offline_entities`);
+    if (!entity || !entity.attributes) return [];
+    return Array.isArray(entity.attributes.entities) ? entity.attributes.entities : [];
+  }
+
+  _getEntity(entityId) {
+    return this.hass?.states?.[entityId];
+  }
+
+  _isCombinedGroup() {
+    if (!this.hass || !this._config.group) return false;
+    const slug = this._config.group;
+    return !!this.hass.states[`sensor.entity_availability_combined_${slug}_combined_summary`];
+  }
+
+  _computeDuration(entityId) {
+    const ts = this._lastSeen?.[entityId] || this.hass?.states?.[entityId]?.last_changed;
+    if (!ts) return null;
+
+    const diff = Date.now() - new Date(ts).getTime();
+    const minutes = Math.floor(diff / 60000);
+
+    if (minutes < 1) return "just now";
+    if (minutes < 60) return `${minutes} minute${minutes === 1 ? "" : "s"} ago`;
+    const hours = Math.floor(minutes / 60);
+    if (hours < 24) return `${hours} hour${hours === 1 ? "" : "s"} ago`;
+    const days = Math.floor(hours / 24);
+    if (days < 7) return `${days} day${days === 1 ? "" : "s"} ago`;
+    const weeks = Math.floor(days / 7);
+    return `${weeks} week${weeks === 1 ? "" : "s"} ago`;
+  }
+
+  _formatFutureDate(isoString) {
+    const date = new Date(isoString);
+    if (isNaN(date.getTime())) return isoString;
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const tomorrowStart = new Date(todayStart.getTime() + 86400000);
+
+    if (date < tomorrowStart && date >= todayStart) {
+      return `today at ${date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`;
+    }
+    const sameYear = date.getFullYear() === now.getFullYear();
+    return date.toLocaleDateString(undefined, {
+      month: "short",
+      day: "numeric",
+      ...(sameYear ? {} : { year: "numeric" }),
+    });
+  }
+
+  _formatStateWithUnit(entityState) {
+    if (!entityState) return "unknown";
+    const raw = this._formatIsoState(entityState.state);
+    const unit = entityState.attributes?.unit_of_measurement;
+    return unit ? `${raw} ${unit}` : raw;
+  }
+
+  _formatStateDisplay(entityState) {
+    if (!entityState) return "unknown";
+    const raw = this._formatStateWithUnit(entityState);
+    const s = entityState.state;
+    // Guard on raw state string, not on raw (which may be a reformatted ISO date).
+    // ISO timestamps: parseFloat("2026-…") → NaN → isFinite false → fall through to label path (correct).
+    if (!s || isFinite(parseFloat(s))) return raw;
+    let label;
+    try { label = this.hass?.formatEntityState?.(entityState); } catch (_) { return raw; }
+    if (!label) return raw;
+    // Suppress redundant label: "Home (home)" adds no info — only show when meaningfully different.
+    if (label.toLowerCase() === s.toLowerCase()) return raw;
+    return `${label} (${raw})`;
+  }
+
+  _formatIsoState(stateValue) {
+    if (!/^\d{4}-\d{2}-\d{2}T/.test(stateValue)) return stateValue;
+    const date = new Date(stateValue);
+    if (isNaN(date.getTime())) return stateValue;
+    const sameYear = date.getFullYear() === new Date().getFullYear();
+    return date.toLocaleString(undefined, {
+      month: "short", day: "numeric",
+      ...(sameYear ? {} : { year: "numeric" }),
+      hour: "2-digit", minute: "2-digit",
+    });
+  }
+
+  _getAvailabilityColor(pct) {
+    const t = this._config.availability_thresholds || { high: 99, mid: 95 };
+    if (pct >= t.high) return "green";
+    if (pct >= t.mid) return "yellow";
+    return "red";
+  }
+
+  _getAvailabilityBarColor(pct) {
+    const t = this._config.availability_thresholds || { high: 99, mid: 95 };
+    const c = this._config.availability_colors || { high: "#4caf50", mid: "#ff9800", low: "#f44336" };
+    if (pct >= t.high) return c.high;
+    if (pct >= t.mid) return c.mid;
+    return c.low;
+  }
+
+  _formatGroupName(group) {
+    return group.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  }
+
+  _positionTooltip(e, item, suppressedUntilMap) {
+    if (this._config.entity_detail !== "tooltip") return;
+    this._hideTooltip();
+    const rows = this._buildDetailRows(item, suppressedUntilMap);
+    const tt = document.createElement("div");
+    tt.className = "eac-global-tooltip";
+    tt.style.cssText = `
+      position:fixed;z-index:99999;
+      background:var(--ha-card-background,var(--card-background-color,var(--primary-background-color,#1c1c1e)));
+      border:1px solid var(--divider-color,rgba(0,0,0,0.12));
+      border-radius:6px;box-shadow:0 4px 12px rgba(0,0,0,0.25);
+      padding:8px 10px;font-size:12px;
+      color:var(--primary-text-color,#212121);
+      white-space:nowrap;pointer-events:none;min-width:200px;
+      font-family:inherit;
+    `;
+    rows.forEach((r) => {
+      const row = document.createElement("div");
+      row.style.cssText = "display:flex;gap:6px;padding:2px 0;";
+      const label = document.createElement("span");
+      label.style.cssText = "color:var(--secondary-text-color,var(--disabled-text-color,#757575));min-width:80px;";
+      label.textContent = r.label;
+      const value = document.createElement("span");
+      value.style.cssText = "font-weight:500;";
+      value.textContent = r.value;
+      row.appendChild(label);
+      row.appendChild(value);
+      tt.appendChild(row);
+    });
+    document.body.appendChild(tt);
+    this._activeTooltip = tt;
+    tt.getBoundingClientRect(); // force reflow so offsetHeight/offsetWidth are populated
+    const rect = e.currentTarget.getBoundingClientRect();
+    const ttH = tt.offsetHeight;
+    const ttW = tt.offsetWidth;
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const top = spaceBelow >= ttH + 8 ? rect.bottom + 4 : rect.top - ttH - 4;
+    const left = Math.max(8, Math.min(rect.left, Math.max(8, window.innerWidth - ttW - 8)));
+    tt.style.left = `${left}px`;
+    tt.style.top = `${top}px`;
+  }
+
+  _hideTooltip() {
+    if (this._activeTooltip) {
+      this._activeTooltip.remove();
+      this._activeTooltip = null;
+    }
+  }
+
+  disconnectedCallback() {
+    super.disconnectedCallback();
+    this._hideTooltip();
+  }
+
+  _handleEntityClick(e, entityId) {
+    e.stopPropagation();
+    if (typeof entityId !== "string" || !entityId) return;
+    this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId }, bubbles: true, composed: true }));
+  }
+
+  _resolveGroupId() {
+    return this._getGroupSummary()?.attributes?.entry_id || null;
+  }
+
+  _getGroupSummary() {
+    const isCombined = this._isCombinedGroup();
+    const prefix = isCombined
+      ? `entity_availability_combined_${this._config.group}`
+      : `entity_availability_${this._config.group}`;
+    const sensorId = isCombined
+      ? `sensor.${prefix}_combined_summary`
+      : `sensor.${prefix}_group_summary`;
+    return this._getEntity(sensorId);
+  }
+
+  _renderActions(prefix) {
+    const includeNE = this._config.show_non_essential_stats === true;
+    return html`
+      <div class="divider"></div>
+      <div class="actions-section">
+        <button class="action-btn suppress" title="Suppress all degraded entities (offline, stale, poor signal${includeNE ? ", including Non-Essential" : ""}) for 60 minutes" @click=${this._handleSuppressAll}>
+          Suppress All Degraded
+        </button>
+        <button class="action-btn suppress" title="Suppress all currently offline entities${includeNE ? " (including Non-Essential)" : ""} for 60 minutes" @click=${this._handleSuppressOffline}>
+          Suppress Offline
+        </button>
+        <button class="action-btn unsuppress" title="Remove suppression from all entities${includeNE ? " (including Non-Essential)" : ""} in this group" @click=${this._handleUnsuppressAll}>
+          Unsuppress All
+        </button>
+      </div>
+    `;
+  }
+
+  async _handleToggleSuppress(e, entityId, isSuppressed) {
+    e.stopPropagation();
+    const group = this._resolveGroupId();
+    if (isSuppressed) {
+      await this.hass.callService("entity_availability", "unsuppress", { entity_id: entityId, ...(group ? { group } : {}) });
+    } else {
+      await this.hass.callService("entity_availability", "suppress_indefinitely", { entity_id: entityId, ...(group ? { group } : {}) });
+    }
+  }
+
+  // Build entity_id → entry_id map from the combined groups dict.
+  // Single card: returns {_default: entryId} — all entities use the same group.
+  _buildEntityGroupMap() {
+    const isCombined = this._isCombinedGroup();
+    if (!isCombined) {
+      return { _default: this._resolveGroupId() };
+    }
+    const summary = this._getGroupSummary();
+    const groups = summary?.attributes?.groups || {};
+    const rowMembers = summary?.attributes?.row_members || {};
+    const map = {};
+    for (const [entryId, g] of Object.entries(groups)) {
+      for (const list of ["offline_entities", "offline_entities_non_essential",
+          "stale_entities", "stale_entities_non_essential",
+          "poor_signal_entities", "poor_signal_entities_non_essential",
+          "low_battery_entities", "low_battery_entities_non_essential"]) {
+        for (const eid of (g[list] || [])) {
+          if (!(eid in map)) map[eid] = entryId;
+          // Also map all members of a collapsed row to the same group
+          for (const member of (rowMembers[eid] || [])) {
+            if (!(member in map)) map[member] = entryId;
+          }
+        }
+      }
+    }
+    return map;
+  }
+
+  async _suppressEntities(entityIds, groupMap) {
+    const summary = this._getGroupSummary();
+    const rowMembers = summary?.attributes?.row_members || {};
+    // Expand collapsed rows: if a representative has members, suppress all of them
+    // so the whole device row clears, not just the representative.
+    const expanded = [...new Set(
+      entityIds.flatMap(eid => rowMembers[eid]?.length > 1 ? rowMembers[eid] : [eid])
+    )];
+    for (const entityId of expanded) {
+      const group = groupMap._default ?? groupMap[entityId] ?? null;
+      await this.hass.callService("entity_availability", "suppress", {
+        entity_id: entityId,
+        ...(group ? { group } : {}),
+        duration: 60,
+      });
+    }
+  }
+
+  async _handleSuppressAll(e) {
+    e.stopPropagation();
+    const groupMap = this._buildEntityGroupMap();
+    const summary = this._getGroupSummary();
+    const attrs = summary?.attributes || {};
+    const includeNE = this._config.show_non_essential_stats === true;
+    const ids = [
+      ...(attrs.offline_entities || []),
+      ...(attrs.stale_entities || []),
+      ...(attrs.poor_signal_entities || []),
+      ...(attrs.low_battery_entities || []),
+      ...(includeNE ? (attrs.offline_entities_non_essential || []) : []),
+      ...(includeNE ? (attrs.stale_entities_non_essential || []) : []),
+      ...(includeNE ? (attrs.poor_signal_entities_non_essential || []) : []),
+      ...(includeNE ? (attrs.low_battery_entities_non_essential || []) : []),
+    ];
+    await this._suppressEntities([...new Set(ids)], groupMap);
+  }
+
+  async _handleSuppressOffline(e) {
+    e.stopPropagation();
+    const groupMap = this._buildEntityGroupMap();
+    const summary = this._getGroupSummary();
+    const attrs = summary?.attributes || {};
+    const includeNE = this._config.show_non_essential_stats === true;
+    const ids = [
+      ...(attrs.offline_entities || []),
+      ...(includeNE ? (attrs.offline_entities_non_essential || []) : []),
+    ];
+    await this._suppressEntities([...new Set(ids)], groupMap);
+  }
+
+  async _handleUnsuppressAll(e) {
+    e.stopPropagation();
+    const isCombined = this._isCombinedGroup();
+    const group = isCombined ? null : this._resolveGroupId();
+    const summary = this._getGroupSummary();
+    const attrs = summary?.attributes || {};
+    const ids = attrs.entities || [];
+    for (const entityId of ids) {
+      await this.hass.callService("entity_availability", "unsuppress", {
+        entity_id: entityId,
+        ...(group ? { group } : {}),
+      });
+    }
+  }
+}
+
+class EntityAvailabilityCard extends EntityAvailabilityCardBase {
   static get properties() {
     return {
       hass: { attribute: false },
@@ -944,22 +1785,6 @@ class EntityAvailabilityCard extends LitElement {
         ${this._config.show_entities !== false ? this._renderEntityList(entities.filter(e => showNEStats || !nonEssentialEntities.includes(e)), batteryLevels, suppressedUntil, staleEntities, offlineSince, total, lowBatteryEntities, displayNames, nonEssentialEntities, showNEStats ? nonEssentialOfflineEntities : [], showNEStats ? staleEntitiesNonEssential : [], batteryEnabled, signalEnabled, signalLevels, poorSignalEntities, signalUnits, okSignalEntities, this._config.show_table_icons === true, {}, rowMembers) : nothing}
         ${this._config.show_actions && (entities.length + (showNEStats ? nonEssentialEntities.length : 0)) <= 50 ? this._renderActions(prefix) : nothing}
       </ha-card>
-    `;
-  }
-
-  _renderHeader(title, statusColor, statusText) {
-    return html`
-      <div class="card-header">
-        <div class="header-left">
-          <ha-icon
-            class="header-icon"
-            icon="${STATUS_ICONS[statusColor]}"
-            style="color: ${STATUS_COLORS[statusColor]}"
-          ></ha-icon>
-          <span class="group-title">${title}</span>
-        </div>
-        <div class="header-right">${statusText}</div>
-      </div>
     `;
   }
 
@@ -1225,24 +2050,6 @@ class EntityAvailabilityCard extends LitElement {
     `;
   }
 
-  _renderActions(prefix) {
-    const includeNE = this._config.show_non_essential_stats === true;
-    return html`
-      <div class="divider"></div>
-      <div class="actions-section">
-        <button class="action-btn suppress" title="Suppress all degraded entities (offline, stale, poor signal${includeNE ? ", including Non-Essential" : ""}) for 60 minutes" @click=${this._handleSuppressAll}>
-          Suppress All Degraded
-        </button>
-        <button class="action-btn suppress" title="Suppress all currently offline entities${includeNE ? " (including Non-Essential)" : ""} for 60 minutes" @click=${this._handleSuppressOffline}>
-          Suppress Offline
-        </button>
-        <button class="action-btn unsuppress" title="Remove suppression from all entities${includeNE ? " (including Non-Essential)" : ""} in this group" @click=${this._handleUnsuppressAll}>
-          Unsuppress All
-        </button>
-      </div>
-    `;
-  }
-
   _renderAffectedAreas(prefix) {
     const sensor = this._getEntity(`sensor.${prefix}_affected_areas`);
     if (!sensor || sensor.state === "None" || sensor.state === "unavailable" || sensor.state === "unknown") {
@@ -1267,342 +2074,17 @@ class EntityAvailabilityCard extends LitElement {
     `;
   }
 
-  _buildEntityItems(entities, batteryLevels, staleEntities, offlineSince, suppressedUntil, lowBatteryEntities = [], displayNames = {}, nonEssentialEntities = [], nonEssentialOfflineEntities = [], staleEntitiesNonEssential = [], signalEnabled = false, signalLevels = {}, poorSignalEntities = [], signalUnits = {}, okSignalEntities = [], rowEntityIds = {}, rowMembers = {}) {
-    const monitoredOfflineEntities = this._getOfflineEntityIds();
-    const items = entities.map((rowKey) => {
-      const entityId = rowEntityIds[rowKey] || rowKey;
-      const members = rowMembers[rowKey] || null;
-      const memberCount = members ? members.length : 1;
-      const deviceId = memberCount > 1 ? (this.hass.entities?.[entityId]?.device_id ?? null) : null;
-      const state = this.hass.states[entityId];
-      const friendlyName = displayNames[rowKey] || state?.attributes?.friendly_name || entityId.split(".").pop();
-      // Derive per-flag status by scanning the row's MEMBERS, not just the
-      // representative entity id. A collapsed row's members are same-tier
-      // (collapse_key buckets by device_id + non_essential), so scanning any
-      // member is safe; scanning the rep alone drops a non-rep member that is
-      // offline/stale/etc. under an otherwise-OK representative.
-      const scanIds = members || [entityId];
-      const inAny = (list) => scanIds.some((id) => list.includes(id));
-      const isOffline = inAny(monitoredOfflineEntities) || inAny(nonEssentialOfflineEntities);
-      const isStale = inAny(staleEntities) || inAny(staleEntitiesNonEssential);
-      const isSuppressed = rowKey in suppressedUntil || entityId in suppressedUntil;
-      const isNonEssential = inAny(nonEssentialEntities);
-      // Value reads prefer the rep key, then fall back to the first member that
-      // has a value — so a member-scanned flag (isLowBattery/isPoorSignal) can't
-      // show its status with an empty cell when the flagged member isn't the rep
-      // (reachable on a same-tier severity tie where the tiebreak picks a
-      // different rep). memberVal keeps value and flag pointing at one member.
-      const memberVal = (map) => {
-        for (const id of scanIds) {
-          if (map[id] != null) return map[id];
-        }
-        return null;
-      };
-      const battery = batteryLevels[rowKey] ?? batteryLevels[entityId] ?? memberVal(batteryLevels);
-      const isLowBattery = inAny(lowBatteryEntities);
-      const signalLevel = signalEnabled ? (signalLevels[rowKey] ?? signalLevels[entityId] ?? memberVal(signalLevels)) : null;
-      const signalUnit = signalEnabled ? (signalUnits[rowKey] ?? signalUnits[entityId] ?? memberVal(signalUnits) ?? "") : null;
-      const isPoorSignal = signalEnabled && inAny(poorSignalEntities);
-      const isOkSignal = signalEnabled && inAny(okSignalEntities);
-
-      let dotColor = "green";
-      let status = "Online";
-
-      if (isSuppressed) {
-        dotColor = "green";
-        status = "Suppressed";
-      } else if (isOffline) {
-        dotColor = "red";
-        const since = offlineSince[rowKey] || offlineSince[entityId];
-        if (since) {
-          const diff = Date.now() - new Date(since).getTime();
-          const minutes = Math.floor(diff / 60000);
-          if (minutes < 1) status = "just now";
-          else if (minutes < 60) status = `${minutes} minute${minutes === 1 ? "" : "s"}`;
-          else {
-            const hours = Math.floor(minutes / 60);
-            if (hours < 24) status = `${hours} hour${hours === 1 ? "" : "s"}`;
-            else {
-              const days = Math.floor(hours / 24);
-              status = `${days} day${days === 1 ? "" : "s"}`;
-            }
-          }
-        } else {
-          status = "Offline";
-        }
-      } else if (isNonEssential) {
-        if (isStale) {
-          dotColor = "yellow";
-          status = "Stale";
-        } else if (isLowBattery) {
-          dotColor = "yellow";
-          status = "Low Battery";
-        } else if (isPoorSignal) {
-          dotColor = "yellow";
-          status = "Poor Signal";
-        } else {
-          dotColor = "green";
-          status = "Online";
-        }
-      } else if (isStale) {
-        dotColor = "grey";
-        status = "Stale";
-      } else if (isLowBattery) {
-        dotColor = "yellow";
-        status = "Low Battery";
-      } else if (isPoorSignal) {
-        dotColor = "yellow";
-        status = "Poor Signal";
-      }
-
-      // Offline member tally for the collapsed-row condition string, computed
-      // here from the SAME two lists isOffline used (essential + NE), so the
-      // "N offline" count can't disagree with the row's own offline dot.
-      // ponytail: the backend offline lists are rep-collapsed (one entity id per
-      // device, see _collapsed_match), so a device with 2+ offline members shows
-      // "1 offline" here. Parity with prior behavior (the old members.filter used
-      // the same rep-collapsed set); fix needs a per-row offline count from the
-      // backend if exact multi-member tallies ever matter.
-      const offlineMemberCount = isOffline
-        ? Math.max(
-            scanIds.filter(
-              (id) => monitoredOfflineEntities.includes(id) || nonEssentialOfflineEntities.includes(id),
-            ).length,
-            1,
-          )
-        : 0;
-
-      return { entityId, rowKey, deviceId, memberCount, members, name: friendlyName, dotColor, status, battery, isOffline, offlineMemberCount, isStale, isSuppressed, isNonEssential, signalLevel, signalUnit, isPoorSignal, isOkSignal };
-    });
-
-    // Normalize signal level to 0–100 quality score (higher = better).
-    // dBm covers Wi-Fi/Zigbee/Z-Wave practical range; % and LQI are already 0–100.
-    // ponytail: single range for all dBm protocols — good enough for sort ordering.
-    const signalQuality = (lvl, unit) => {
-      if (lvl === null || lvl === undefined) return null;
-      if (unit === "%" || unit === "LQI") return lvl;
-      return Math.max(0, Math.min(100, (lvl + 110) * (100 / 80)));
-    };
-
-    // Hoist sort key — invariant across comparisons.
-    // In combined mode, group_sort_by drives entity order too (one control for both);
-    // sort_by is intentionally ignored — the editor does not expose it for combined cards.
-    // "offline_desc" maps to "status" because status-sort puts problems first, matching group sort intent.
-    let sortBy = this._config.sort_by || "status";
-    if (this._isCombinedGroup()) {
-      const g = this._config.group_sort_by || "name_asc";
-      sortBy = g === "name_desc" ? "name_desc" : g === "offline_desc" ? "status" : "name_asc";
-    }
-
-    items.sort((a, b) => {
-      // NE entities always go after essential, but within each tier the same sort applies
-      if (a.isNonEssential !== b.isNonEssential) return a.isNonEssential ? 1 : -1;
-      if (sortBy === "name_asc") {
-        return a.name.localeCompare(b.name);
-      } else if (sortBy === "name_desc") {
-        return b.name.localeCompare(a.name);
-      } else if (sortBy === "battery_asc") {
-        const aBat = a.battery ?? 101;
-        const bBat = b.battery ?? 101;
-        if (aBat !== bBat) return aBat - bBat;
-        return a.name.localeCompare(b.name);
-      } else if (sortBy === "battery_desc") {
-        const aBat = a.battery ?? -1;
-        const bBat = b.battery ?? -1;
-        if (aBat !== bBat) return bBat - aBat;
-        return a.name.localeCompare(b.name);
-      } else if (sortBy === "signal_asc" || sortBy === "signal_desc") {
-        const aQ = signalQuality(a.signalLevel, a.signalUnit);
-        const bQ = signalQuality(b.signalLevel, b.signalUnit);
-        if (aQ === null && bQ === null) return a.name.localeCompare(b.name);
-        if (aQ === null) return 1;
-        if (bQ === null) return -1;
-        const diff = sortBy === "signal_asc" ? aQ - bQ : bQ - aQ;
-        return diff !== 0 ? diff : a.name.localeCompare(b.name);
-      } else {
-        if (a.isOffline && !b.isOffline) return -1;
-        if (!a.isOffline && b.isOffline) return 1;
-        const aDegraded = a.dotColor === "yellow" || a.isStale;
-        const bDegraded = b.dotColor === "yellow" || b.isStale;
-        if (aDegraded && !bDegraded) return -1;
-        if (!aDegraded && bDegraded) return 1;
-        return a.name.localeCompare(b.name);
-      }
-    });
-
-    // Device-collapse is applied by the integration (config option collapse_devices):
-    // the sensor already provides entities_collapsed as the row source, so the card
-    // just renders whatever entities it was given. No client-side collapsing.
-    return items;
+  _toggleEntities() {
+    this._entitiesExpanded = !this._entitiesExpanded;
   }
 
-  _isSuppressed(item, suppressedUntilMap) {
-    const key = (item.rowKey != null && item.rowKey in suppressedUntilMap) ? item.rowKey
-      : item.entityId in suppressedUntilMap ? item.entityId : null;
-    return key !== null;
+  _toggleGroups() {
+    this._groupsExpanded = !this._groupsExpanded;
   }
 
-  _collapsedCondition(item, suppressedUntilMap) {
-    if (this._isSuppressed(item, suppressedUntilMap)) return "Suppressed";
-    if (!item.isOffline) return `${_entityWord(item.memberCount)}: ${item.status}`;
-    const { offlineCount, onlineCount } = _collapsedCounts(item.memberCount, item.offlineMemberCount);
-    const suffix = onlineCount > 0 ? ` · ${_entityWord(onlineCount)}: Online` : "";
-    return `${_entityWord(offlineCount)} offline for ${item.status}${suffix}`;
-  }
-
-  _groupRowFor(item) {
-    if (!this._isCombinedGroup()) return null;
-    const rowGroups = (this._getGroupSummary()?.attributes?.row_groups?.[item.rowKey] || [])
-      .map((g) => String(g ?? "").trim()).filter(Boolean);
-    return rowGroups.length
-      ? { label: rowGroups.length > 1 ? "Groups" : "Group", value: rowGroups.join(", ") }
-      : null;
-  }
-
-  _buildDetailRows(item, suppressedUntilMap) {
-    const entityState = this.hass.states[item.entityId];
-    const lastChanged = this._computeDuration(item.entityId);
-
-    const areaId = this.hass.entities?.[item.entityId]?.area_id;
-    const areaName = areaId ? (this.hass.areas?.[areaId]?.name || null) : null;
-
-    // Combined-only: which source group(s) this row came from. row_groups is
-    // keyed by the same rowKey the row model uses; for a collapsed device the
-    // backend folds all members' groups onto the representative row_key, so the
-    // union shows here too.
-    const groupRow = this._groupRowFor(item);
-
-    const suppressedUntilIso = (item.rowKey != null && item.rowKey in suppressedUntilMap)
-      ? suppressedUntilMap[item.rowKey]
-      : suppressedUntilMap[item.entityId];
-    const suppressedUntil = suppressedUntilIso === null
-      ? "indefinitely"
-      : suppressedUntilIso
-      ? this._formatFutureDate(suppressedUntilIso)
-      : null;
-
-    const isCollapsed = item.memberCount > 1;
-    const deviceName = isCollapsed && item.deviceId
-      ? (this.hass.devices?.[item.deviceId]?.name_by_user || this.hass.devices?.[item.deviceId]?.name || null)
-      : null;
-
-    const identityRow = deviceName
-      ? { label: "Device", value: deviceName }
-      : { label: "Entity ID", value: item.entityId };
-
-    const conditionValue = isCollapsed
-      ? this._collapsedCondition(item, suppressedUntilMap)
-      : this._isSuppressed(item, suppressedUntilMap) ? "Suppressed" : item.isOffline ? `Offline for ${item.status}` : item.status;
-
-    return [
-      identityRow,
-      areaName ? { label: "Area", value: areaName } : null,
-      groupRow,
-      !isCollapsed ? { label: "HA State", value: lastChanged ? `${this._formatStateDisplay(entityState)} · ${lastChanged}` : this._formatStateDisplay(entityState) } : null,
-      { label: "Condition", value: conditionValue },
-      item.battery !== null ? { label: "Battery", value: `${item.battery}%` } : null,
-      item.signalLevel !== null && item.signalLevel !== undefined ? { label: "Signal", value: `${item.signalLevel}${item.signalUnit ? " " + item.signalUnit : ""}${item.isPoorSignal ? " (poor)" : ""}` } : null,
-      suppressedUntil ? { label: "Suppressed", value: suppressedUntil === "indefinitely" ? "Indefinitely" : `until ${suppressedUntil}` } : null,
-    ].filter(Boolean);
-  }
-
-  _renderDetailInline(item, suppressedUntilMap) {
-    const compact = this._config.compact === true;
-    const isCollapsed = item.memberCount > 1;
-    let rows;
-    if (isCollapsed && compact) {
-      const groupRow = this._groupRowFor(item);
-      rows = (groupRow ? [groupRow] : []).concat([
-        { label: "Condition", value: this._collapsedCondition(item, suppressedUntilMap) },
-      ]);
-    } else if (isCollapsed && !compact) {
-      if (!item.members) {
-        console.warn("[EA] collapsed row missing members", item.entityId);
-        rows = [];
-      } else {
-        // Metadata block (Device/Area/Groups/Condition/Battery/Signal) reused
-        // from the tooltip builder, then a Members sub-section with each
-        // member's state. Member labels drop the device-name prefix when the
-        // friendly name carries it, falling back to the full name otherwise.
-        const deviceName = item.deviceId
-          ? (this.hass.devices?.[item.deviceId]?.name_by_user || this.hass.devices?.[item.deviceId]?.name || null)
-          : null;
-        const memberRows = item.members.map((eid) => {
-          const entityState = this.hass.states[eid];
-          const lastChanged = this._computeDuration(eid);
-          const full = entityState?.attributes?.friendly_name || eid.split(".").pop();
-          let label = full;
-          // Only strip the device name when it's a whole-word prefix (next char
-          // is whitespace), so "Balcony" doesn't mangle "Balcony2 Occupancy".
-          if (deviceName && full.length > deviceName.length
-              && full.startsWith(deviceName) && /\s/.test(full[deviceName.length])) {
-            const trimmed = full.slice(deviceName.length).trim();
-            if (trimmed) label = trimmed;
-          }
-          const value = lastChanged
-            ? `${this._formatStateDisplay(entityState)} · ${lastChanged}`
-            : this._formatStateDisplay(entityState);
-          return { label, value, member: true };
-        });
-        rows = [
-          ...this._buildDetailRows(item, suppressedUntilMap),
-          { label: "Members", value: "", header: true },
-          ...memberRows,
-        ];
-      }
-    } else if (compact) {
-      const entityState = this.hass.states[item.entityId];
-      const lastChanged = this._computeDuration(item.entityId);
-      const haStateValue = lastChanged
-        ? `${this._formatStateDisplay(entityState)} · ${lastChanged}`
-        : this._formatStateDisplay(entityState);
-      rows = [{ label: "HA State", value: haStateValue }];
-    } else {
-      rows = this._buildDetailRows(item, suppressedUntilMap);
-    }
-    return html`
-      <div class="entity-detail-inline">
-        ${rows.map((r) => r.header
-          ? html`<div class="entity-tooltip-row entity-detail-members-header"><span class="entity-tooltip-label">${r.label}</span></div>`
-          : html`
-          <div class="entity-tooltip-row ${r.member ? "entity-detail-member" : ""}">
-            <span class="entity-tooltip-label">${r.label}</span>
-            <span class="entity-tooltip-value">${r.value}</span>
-          </div>
-        `)}
-      </div>
-    `;
-  }
-
-  _getOfflineEntityIds() {
-    const isCombined = this._isCombinedGroup();
-    // Single-source: in combined mode read offline_entities off the summary
-    // sensor (same snapshot the row list comes from) instead of the separate
-    // *_offline_entities sensor, which ticks independently and desyncs row dots
-    // from the header count.
-    if (isCombined) {
-      const summary = this._getEntity(
-        `sensor.entity_availability_combined_${this._config.group}_combined_summary`,
-      );
-      const list = summary?.attributes?.offline_entities;
-      return Array.isArray(list) ? list : [];
-    }
-    const prefix = `entity_availability_${this._config.group}`;
-    const entity = this._getEntity(`sensor.${prefix}_offline_entities`);
-    if (!entity || !entity.attributes) return [];
-    return Array.isArray(entity.attributes.entities) ? entity.attributes.entities : [];
-  }
-
-  _getEntity(entityId) {
-    return this.hass?.states?.[entityId];
-  }
-
-  _isCombinedGroup() {
-    if (!this.hass || !this._config.group) return false;
-    const slug = this._config.group;
-    return !!this.hass.states[`sensor.entity_availability_combined_${slug}_combined_summary`];
-  }
-
+  // Main-card-only: the entity-id set shouldUpdate() diffs against hass to decide
+  // whether to re-render. Stays on the card (the reliability card uses Lit's
+  // default change detection), so it is NOT part of the shared base.
   _getAllEntityIds() {
     const group = this._config.group;
     if (this._isCombinedGroup()) {
@@ -1632,280 +2114,6 @@ class EntityAvailabilityCard extends LitElement {
     ];
     if (this._config.show_affected_areas) ids.push(`sensor.${prefix}_affected_areas`);
     return ids;
-  }
-
-  _computeDuration(entityId) {
-    const ts = this._lastSeen?.[entityId] || this.hass?.states?.[entityId]?.last_changed;
-    if (!ts) return null;
-
-    const diff = Date.now() - new Date(ts).getTime();
-    const minutes = Math.floor(diff / 60000);
-
-    if (minutes < 1) return "just now";
-    if (minutes < 60) return `${minutes} minute${minutes === 1 ? "" : "s"} ago`;
-    const hours = Math.floor(minutes / 60);
-    if (hours < 24) return `${hours} hour${hours === 1 ? "" : "s"} ago`;
-    const days = Math.floor(hours / 24);
-    if (days < 7) return `${days} day${days === 1 ? "" : "s"} ago`;
-    const weeks = Math.floor(days / 7);
-    return `${weeks} week${weeks === 1 ? "" : "s"} ago`;
-  }
-
-  _formatFutureDate(isoString) {
-    const date = new Date(isoString);
-    if (isNaN(date.getTime())) return isoString;
-    const now = new Date();
-    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const tomorrowStart = new Date(todayStart.getTime() + 86400000);
-
-    if (date < tomorrowStart && date >= todayStart) {
-      return `today at ${date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`;
-    }
-    const sameYear = date.getFullYear() === now.getFullYear();
-    return date.toLocaleDateString(undefined, {
-      month: "short",
-      day: "numeric",
-      ...(sameYear ? {} : { year: "numeric" }),
-    });
-  }
-
-  _formatStateWithUnit(entityState) {
-    if (!entityState) return "unknown";
-    const raw = this._formatIsoState(entityState.state);
-    const unit = entityState.attributes?.unit_of_measurement;
-    return unit ? `${raw} ${unit}` : raw;
-  }
-
-  _formatStateDisplay(entityState) {
-    if (!entityState) return "unknown";
-    const raw = this._formatStateWithUnit(entityState);
-    const s = entityState.state;
-    // Guard on raw state string, not on raw (which may be a reformatted ISO date).
-    // ISO timestamps: parseFloat("2026-…") → NaN → isFinite false → fall through to label path (correct).
-    if (!s || isFinite(parseFloat(s))) return raw;
-    let label;
-    try { label = this.hass?.formatEntityState?.(entityState); } catch (_) { return raw; }
-    if (!label) return raw;
-    // Suppress redundant label: "Home (home)" adds no info — only show when meaningfully different.
-    if (label.toLowerCase() === s.toLowerCase()) return raw;
-    return `${label} (${raw})`;
-  }
-
-  _formatIsoState(stateValue) {
-    if (!/^\d{4}-\d{2}-\d{2}T/.test(stateValue)) return stateValue;
-    const date = new Date(stateValue);
-    if (isNaN(date.getTime())) return stateValue;
-    const sameYear = date.getFullYear() === new Date().getFullYear();
-    return date.toLocaleString(undefined, {
-      month: "short", day: "numeric",
-      ...(sameYear ? {} : { year: "numeric" }),
-      hour: "2-digit", minute: "2-digit",
-    });
-  }
-
-  _getAvailabilityColor(pct) {
-    const t = this._config.availability_thresholds || { high: 99, mid: 95 };
-    if (pct >= t.high) return "green";
-    if (pct >= t.mid) return "yellow";
-    return "red";
-  }
-
-  _getAvailabilityBarColor(pct) {
-    const t = this._config.availability_thresholds || { high: 99, mid: 95 };
-    const c = this._config.availability_colors || { high: "#4caf50", mid: "#ff9800", low: "#f44336" };
-    if (pct >= t.high) return c.high;
-    if (pct >= t.mid) return c.mid;
-    return c.low;
-  }
-
-  _formatGroupName(group) {
-    return group.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
-  }
-
-  _toggleEntities() {
-    this._entitiesExpanded = !this._entitiesExpanded;
-  }
-
-  _toggleGroups() {
-    this._groupsExpanded = !this._groupsExpanded;
-  }
-
-  _positionTooltip(e, item, suppressedUntilMap) {
-    if (this._config.entity_detail !== "tooltip") return;
-    this._hideTooltip();
-    const rows = this._buildDetailRows(item, suppressedUntilMap);
-    const tt = document.createElement("div");
-    tt.className = "eac-global-tooltip";
-    tt.style.cssText = `
-      position:fixed;z-index:99999;
-      background:var(--ha-card-background,var(--card-background-color,var(--primary-background-color,#1c1c1e)));
-      border:1px solid var(--divider-color,rgba(0,0,0,0.12));
-      border-radius:6px;box-shadow:0 4px 12px rgba(0,0,0,0.25);
-      padding:8px 10px;font-size:12px;
-      color:var(--primary-text-color,#212121);
-      white-space:nowrap;pointer-events:none;min-width:200px;
-      font-family:inherit;
-    `;
-    rows.forEach((r) => {
-      const row = document.createElement("div");
-      row.style.cssText = "display:flex;gap:6px;padding:2px 0;";
-      const label = document.createElement("span");
-      label.style.cssText = "color:var(--secondary-text-color,var(--disabled-text-color,#757575));min-width:80px;";
-      label.textContent = r.label;
-      const value = document.createElement("span");
-      value.style.cssText = "font-weight:500;";
-      value.textContent = r.value;
-      row.appendChild(label);
-      row.appendChild(value);
-      tt.appendChild(row);
-    });
-    document.body.appendChild(tt);
-    this._activeTooltip = tt;
-    tt.getBoundingClientRect(); // force reflow so offsetHeight/offsetWidth are populated
-    const rect = e.currentTarget.getBoundingClientRect();
-    const ttH = tt.offsetHeight;
-    const ttW = tt.offsetWidth;
-    const spaceBelow = window.innerHeight - rect.bottom;
-    const top = spaceBelow >= ttH + 8 ? rect.bottom + 4 : rect.top - ttH - 4;
-    const left = Math.max(8, Math.min(rect.left, Math.max(8, window.innerWidth - ttW - 8)));
-    tt.style.left = `${left}px`;
-    tt.style.top = `${top}px`;
-  }
-
-  _hideTooltip() {
-    if (this._activeTooltip) {
-      this._activeTooltip.remove();
-      this._activeTooltip = null;
-    }
-  }
-
-  disconnectedCallback() {
-    super.disconnectedCallback();
-    this._hideTooltip();
-  }
-
-  _handleEntityClick(e, entityId) {
-    e.stopPropagation();
-    if (typeof entityId !== "string" || !entityId) return;
-    this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId }, bubbles: true, composed: true }));
-  }
-
-  _resolveGroupId() {
-    return this._getGroupSummary()?.attributes?.entry_id || null;
-  }
-
-  _getGroupSummary() {
-    const isCombined = this._isCombinedGroup();
-    const prefix = isCombined
-      ? `entity_availability_combined_${this._config.group}`
-      : `entity_availability_${this._config.group}`;
-    const sensorId = isCombined
-      ? `sensor.${prefix}_combined_summary`
-      : `sensor.${prefix}_group_summary`;
-    return this._getEntity(sensorId);
-  }
-
-  async _handleToggleSuppress(e, entityId, isSuppressed) {
-    e.stopPropagation();
-    const group = this._resolveGroupId();
-    if (isSuppressed) {
-      await this.hass.callService("entity_availability", "unsuppress", { entity_id: entityId, ...(group ? { group } : {}) });
-    } else {
-      await this.hass.callService("entity_availability", "suppress_indefinitely", { entity_id: entityId, ...(group ? { group } : {}) });
-    }
-  }
-
-  // Build entity_id → entry_id map from the combined groups dict.
-  // Single card: returns {_default: entryId} — all entities use the same group.
-  _buildEntityGroupMap() {
-    const isCombined = this._isCombinedGroup();
-    if (!isCombined) {
-      return { _default: this._resolveGroupId() };
-    }
-    const summary = this._getGroupSummary();
-    const groups = summary?.attributes?.groups || {};
-    const rowMembers = summary?.attributes?.row_members || {};
-    const map = {};
-    for (const [entryId, g] of Object.entries(groups)) {
-      for (const list of ["offline_entities", "offline_entities_non_essential",
-          "stale_entities", "stale_entities_non_essential",
-          "poor_signal_entities", "poor_signal_entities_non_essential",
-          "low_battery_entities", "low_battery_entities_non_essential"]) {
-        for (const eid of (g[list] || [])) {
-          if (!(eid in map)) map[eid] = entryId;
-          // Also map all members of a collapsed row to the same group
-          for (const member of (rowMembers[eid] || [])) {
-            if (!(member in map)) map[member] = entryId;
-          }
-        }
-      }
-    }
-    return map;
-  }
-
-  async _suppressEntities(entityIds, groupMap) {
-    const summary = this._getGroupSummary();
-    const rowMembers = summary?.attributes?.row_members || {};
-    // Expand collapsed rows: if a representative has members, suppress all of them
-    // so the whole device row clears, not just the representative.
-    const expanded = [...new Set(
-      entityIds.flatMap(eid => rowMembers[eid]?.length > 1 ? rowMembers[eid] : [eid])
-    )];
-    for (const entityId of expanded) {
-      const group = groupMap._default ?? groupMap[entityId] ?? null;
-      await this.hass.callService("entity_availability", "suppress", {
-        entity_id: entityId,
-        ...(group ? { group } : {}),
-        duration: 60,
-      });
-    }
-  }
-
-  async _handleSuppressAll(e) {
-    e.stopPropagation();
-    const groupMap = this._buildEntityGroupMap();
-    const summary = this._getGroupSummary();
-    const attrs = summary?.attributes || {};
-    const includeNE = this._config.show_non_essential_stats === true;
-    const ids = [
-      ...(attrs.offline_entities || []),
-      ...(attrs.stale_entities || []),
-      ...(attrs.poor_signal_entities || []),
-      ...(attrs.low_battery_entities || []),
-      ...(includeNE ? (attrs.offline_entities_non_essential || []) : []),
-      ...(includeNE ? (attrs.stale_entities_non_essential || []) : []),
-      ...(includeNE ? (attrs.poor_signal_entities_non_essential || []) : []),
-      ...(includeNE ? (attrs.low_battery_entities_non_essential || []) : []),
-    ];
-    await this._suppressEntities([...new Set(ids)], groupMap);
-  }
-
-  async _handleSuppressOffline(e) {
-    e.stopPropagation();
-    const groupMap = this._buildEntityGroupMap();
-    const summary = this._getGroupSummary();
-    const attrs = summary?.attributes || {};
-    const includeNE = this._config.show_non_essential_stats === true;
-    const ids = [
-      ...(attrs.offline_entities || []),
-      ...(includeNE ? (attrs.offline_entities_non_essential || []) : []),
-    ];
-    await this._suppressEntities([...new Set(ids)], groupMap);
-  }
-
-  async _handleUnsuppressAll(e) {
-    e.stopPropagation();
-    const isCombined = this._isCombinedGroup();
-    const group = isCombined ? null : this._resolveGroupId();
-    const summary = this._getGroupSummary();
-    const attrs = summary?.attributes || {};
-    const ids = attrs.entities || [];
-    for (const entityId of ids) {
-      await this.hass.callService("entity_availability", "unsuppress", {
-        entity_id: entityId,
-        ...(group ? { group } : {}),
-      });
-    }
   }
 }
 
@@ -2396,4 +2604,615 @@ class EntityAvailabilityCardEditor extends LitElement {
 }
 
 customElements.define("entity-availability-card-editor", EntityAvailabilityCardEditor);
+
+
+// ---------------------------------------------------------------------------
+// Companion card: per-entity reliability table (0.8.2).
+// Fully additive — does NOT touch EntityAvailabilityCard above. Reads the
+// always-enabled group_summary sensor's `reliability` attribute, so the user
+// never has to enable the diagnostic MTBF/MTTR sensors to see the numbers.
+// ---------------------------------------------------------------------------
+
+const _REL_FMT = {
+  pct: (v) => (v === null || v === undefined ? "—" : `${Number(v).toFixed(1)} %`),
+  hours: (v) => (v === null || v === undefined ? "—" : `${Number(v).toFixed(1)} h`),
+  minutes: (v) => (v === null || v === undefined ? "—" : `${Number(v).toFixed(1)} min`),
+  count: (v) => (v === null || v === undefined ? "—" : String(v)),
+};
+
+class EntityAvailabilityReliabilityCard extends EntityAvailabilityCardBase {
+  static get properties() {
+    return { hass: {}, _config: { state: true } };
+  }
+
+  static getConfigElement() {
+    return document.createElement("entity-availability-reliability-card-editor");
+  }
+
+  static getStubConfig(hass) {
+    const match = Object.keys(hass.states).find(
+      (id) =>
+        id.startsWith("sensor.entity_availability_") &&
+        id.endsWith("_group_summary")
+    );
+    const group = match
+      ? match
+          .replace("sensor.entity_availability_", "")
+          .replace("_group_summary", "")
+      : "my_devices";
+    return { group, show_availability_colors: true, sort_by: "status", entity_detail: "off", show_offline_events: true, show_mtbf: true, show_mttr: true, show_suppress_toggle: false, show_actions: false };
+  }
+
+  setConfig(config) {
+    if (!config.group) {
+      throw new Error("You must define a 'group' in the card configuration.");
+    }
+    this._config = { show_availability_colors: true, sort_by: "status", entity_detail: "off", show_offline_events: true, show_mtbf: true, show_mttr: true, show_suppress_toggle: false, show_actions: false, ...config };
+  }
+
+  getCardSize() {
+    return 3;
+  }
+
+  _summaryState() {
+    const id = `sensor.entity_availability_${this._config.group}_group_summary`;
+    return this.hass && this.hass.states ? this.hass.states[id] : undefined;
+  }
+
+  // Same threshold/color scheme as the main card (shared config keys so a
+  // dashboard using both cards can share one threshold set).
+  _availColor(pct) {
+    const t = this._config.availability_thresholds || { high: 99, mid: 95 };
+    const c =
+      this._config.availability_colors ||
+      { high: "#4caf50", mid: "#ff9800", low: "#f44336" };
+    if (pct >= t.high) return c.high;
+    if (pct >= t.mid) return c.mid;
+    return c.low;
+  }
+
+  // Windows present in the data, in canonical order.
+  _windowKeys(reliability) {
+    const present = new Set();
+    for (const v of Object.values(reliability || {})) {
+      for (const w of Object.keys((v && v.availability) || {})) present.add(w);
+    }
+    return AVAILABILITY_WINDOWS.map((w) => w.key).filter((k) => present.has(k));
+  }
+
+  // Windows actually shown as columns: the present windows filtered by the
+  // per-window `window_columns` toggle (absent → all present windows shown).
+  _shownWindows(reliability) {
+    const present = this._windowKeys(reliability);
+    const enabled = this._config.window_columns;
+    if (!Array.isArray(enabled)) return present;
+    return present.filter((w) => enabled.includes(w));
+  }
+
+  _windowLabel(key) {
+    const w = AVAILABILITY_WINDOWS.find((x) => x.key === key);
+    return w ? w.label : key;
+  }
+
+  // Sort the top-level rows. Mirrors the main card's sort_by contract (NE last,
+  // name tiebreak), with keys relevant to reliability data. null metrics sort
+  // to the end of their direction.
+  _sortKeys(keys, rel, nonEssential) {
+    const sortBy = this._config.sort_by || "status";
+    const isNE = (eid) => nonEssential.includes(eid);
+    const name = (eid) => (rel._names && rel._names[eid]) || eid;
+    const num = (v, missing) => (v === null || v === undefined ? missing : v);
+    return keys.slice().sort((a, b) => {
+      if (isNE(a) !== isNE(b)) return isNE(a) ? 1 : -1;
+      const ra = rel[a] || {};
+      const rb = rel[b] || {};
+      let d = 0;
+      if (sortBy === "name_asc") d = name(a).localeCompare(name(b));
+      else if (sortBy === "name_desc") d = name(b).localeCompare(name(a));
+      else if (sortBy === "offline_desc")
+        d = num(rb.offline_events, -1) - num(ra.offline_events, -1);
+      else if (sortBy === "offline_asc")
+        d = num(ra.offline_events, Infinity) - num(rb.offline_events, Infinity);
+      else if (sortBy === "mtbf_asc")
+        d = num(ra.mtbf_hours, Infinity) - num(rb.mtbf_hours, Infinity);
+      else if (sortBy === "mtbf_desc")
+        d = num(rb.mtbf_hours, -1) - num(ra.mtbf_hours, -1);
+      else if (sortBy === "mttr_asc")
+        d = num(ra.mttr_minutes, Infinity) - num(rb.mttr_minutes, Infinity);
+      else if (sortBy === "mttr_desc")
+        d = num(rb.mttr_minutes, -1) - num(ra.mttr_minutes, -1);
+      else {
+        // "status": most failures first (worst reliability on top), like the
+        // main card's status sort puts problems first.
+        d = num(rb.offline_events, -1) - num(ra.offline_events, -1);
+      }
+      return d !== 0 ? d : name(a).localeCompare(name(b));
+    });
+  }
+
+  // Total column count for header/group/empty-state colspan: name + shown
+  // windows + each optional metric column that is enabled + the suppress bell.
+  // Single source of truth so the header row, group-header rows, inline-detail
+  // row and empty-state row never drift from the actual <td> count.
+  _colCount(windowKeys) {
+    return (
+      1 +
+      windowKeys.length +
+      (this._config.show_offline_events ? 1 : 0) +
+      (this._config.show_mtbf ? 1 : 0) +
+      (this._config.show_mttr ? 1 : 0) +
+      (this._config.show_suppress_toggle ? 1 : 0)
+    );
+  }
+
+  // One table row per entity id. Column order: Name | <windows> | Offline | MTBF | MTTR.
+  // Shares the main card's row engine: status dot, non-essential icon, click →
+  // more-info, and the entity_detail tooltip/inline popup (item comes from the
+  // shared _buildEntityItems). item/suppressedUntilMap may be absent (then the
+  // row renders without dot/detail — defensive, shouldn't happen in render()).
+  _renderRow(name, eid, rel, windowKeys, indent, item = null, suppressedUntilMap = {}) {
+    const r = (rel && rel[eid]) || {};
+    const avail = r.availability || {};
+    const availCells = windowKeys.map((w) => {
+      const v = avail[w];
+      const color =
+        this._config.show_availability_colors && v !== null && v !== undefined
+          ? this._availColor(v)
+          : "";
+      return html`<td class="rel-num" style=${color ? `color:${color}` : ""}>${_REL_FMT.pct(v)}</td>`;
+    });
+    const dotColor = item ? item.dotColor : "grey";
+    const isNE = item ? item.isNonEssential : false;
+    const detail = this._config.entity_detail || "off";
+    const colCount = this._colCount(windowKeys);
+    const isSuppressed = item ? item.isSuppressed : false;
+    return html`<tr
+        class="rel-row"
+        tabindex="0"
+        role="button"
+        @mouseenter=${(e) => item && this._positionTooltip(e, item, suppressedUntilMap)}
+        @mouseleave=${() => this._hideTooltip()}
+        @click=${(e) => this._handleEntityClick(e, eid)}
+        @keydown=${(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (e.key === "Enter") this._handleEntityClick(e, eid); } }}
+        @keyup=${(e) => { if (e.key === " ") { e.preventDefault(); this._handleEntityClick(e, eid); } }}
+      >
+      <td class="rel-name" style=${indent ? "padding-left:1.5em" : ""}>
+        <span class="rel-name-cell">
+          <span class="entity-dot ${dotColor}"></span>
+          ${isNE ? html`<ha-icon icon="mdi:minus-circle-outline" class="non-essential-icon" style="color:var(--eac-${dotColor === "green" ? "green" : dotColor === "red" ? "red" : "yellow"});vertical-align:middle;--mdc-icon-size:14px"></ha-icon> ` : nothing}${name}
+        </span>
+      </td>
+      ${availCells}
+      ${this._config.show_offline_events ? html`<td class="rel-num">${_REL_FMT.count(r.offline_events)}</td>` : nothing}
+      ${this._config.show_mtbf ? html`<td class="rel-num">${_REL_FMT.hours(r.mtbf_hours)}</td>` : nothing}
+      ${this._config.show_mttr ? html`<td class="rel-num">${_REL_FMT.minutes(r.mttr_minutes)}</td>` : nothing}
+      ${this._config.show_suppress_toggle
+        ? html`<td class="rel-bell"><button class="entity-suppress-btn ${isSuppressed ? "suppressed" : ""}" title="${isSuppressed ? "Unsuppress" : "Suppress indefinitely"}" @click=${(e) => this._handleToggleSuppress(e, eid, isSuppressed)}><ha-icon icon="${isSuppressed ? "mdi:bell-off" : "mdi:bell-off-outline"}" style="--mdc-icon-size:16px"></ha-icon></button></td>`
+        : nothing}
+    </tr>${detail === "inline" && item
+      ? html`<tr class="rel-detail-row"><td colspan=${colCount}>${this._renderDetailInline(item, suppressedUntilMap)}</td></tr>`
+      : nothing}`;
+  }
+
+  render() {
+    if (!this._config || !this.hass) return nothing;
+    const title = this._config.title || `${this._formatGroupName(this._config.group)} Reliability`;
+    const state = this._summaryState();
+    if (!state) {
+      return html`<ha-card>
+        ${this._renderHeader(title, "red", "Unavailable")}
+        <div class="rel-empty">
+          Group summary sensor not found for "${this._config.group}".
+        </div>
+      </ha-card>`;
+    }
+    const attrs = state.attributes || {};
+    const reliability = attrs.reliability || {};
+    const displayNames = attrs.display_names || {};
+    const rowMembers = attrs.row_members || {};
+    const nonEssential = attrs.non_essential_entities || [];
+    const suppressedUntil = attrs.suppressed_until || {};
+    const windowKeys = this._shownWindows(reliability);
+    const colCount = this._colCount(windowKeys); // name + windows + optional metrics + bell
+
+    // Header status, derived exactly like the main card's non-combined path so
+    // the dot/right-side text read identically for the same group.
+    const offline = attrs.offline || 0;
+    const batteryEnabled = attrs.battery_enabled || false;
+    const stalenessEnabled = attrs.staleness_enabled || false;
+    const signalEnabled = attrs.signal_enabled || false;
+    const effectiveLowBattery = batteryEnabled ? (attrs.low_battery || 0) : 0;
+    const staleCount = stalenessEnabled ? (attrs.stale_entities || []).length : 0;
+    const poorSignalCount = signalEnabled ? (attrs.poor_signal_entities || []).length : 0;
+    const degraded = effectiveLowBattery > 0 || staleCount > 0 || poorSignalCount > 0;
+    const statusColor = offline > 0 ? "red" : degraded ? "yellow" : "green";
+    const statusText = offline > 0 ? `${offline} Offline` : degraded ? "Degraded" : "All OK";
+
+    // Rows are driven by the reliability map (the full essential set, keyed by
+    // raw entity id) so single-entity devices are never dropped. row_members
+    // only decides which rows EXPAND into sub-rows: collapsed_member_map holds
+    // one entry per device-collapsed representative with >1 member (reps with a
+    // single member are absent). A rep's member ids are rendered as sub-rows and
+    // suppressed as standalone rows so they aren't listed twice.
+    // A rep expands to sub-rows ONLY when it is itself renderable (present in
+    // `reliability`). If a rep is absent (e.g. filtered out, or a future change to
+    // the collapse key), fall back to rendering its members as their own top rows
+    // so a whole device can never silently vanish from the table.
+    const multiMemberReps = Object.keys(rowMembers).filter(
+      (k) => (rowMembers[k] || []).length > 1 && k in reliability
+    );
+    const memberOfRep = new Set();
+    for (const rep of multiMemberReps) {
+      for (const m of rowMembers[rep]) memberOfRep.add(m);
+    }
+    const topKeys = Object.keys(reliability).filter(
+      (eid) => !memberOfRep.has(eid) || multiMemberReps.includes(eid)
+    );
+
+    // Per-entity dot/status/non-essential via the SHARED engine. Each rendered id
+    // (reps + member ids) is fed as its own flat row (no client collapse here: we
+    // render members as their own sub-rows), then indexed by entity id so every
+    // row can look up its dot. offline_entities comes from _getOfflineEntityIds()
+    // (same essential-offline list the main card uses).
+    const allEntityIds = [...new Set([...Object.keys(reliability), ...memberOfRep])];
+    const items = this._buildEntityItems(
+      allEntityIds,
+      attrs.battery_levels || {},
+      attrs.stale_entities || [],
+      attrs.offline_since || {},
+      suppressedUntil,
+      attrs.low_battery_entities || [],
+      displayNames,
+      nonEssential,
+      attrs.offline_entities_non_essential || [],
+      attrs.stale_entities_non_essential || [],
+      signalEnabled,
+      attrs.signal_levels || {},
+      [...(attrs.poor_signal_entities || []), ...(attrs.poor_signal_entities_non_essential || [])],
+      attrs.signal_units || {},
+      attrs.ok_signal_entities || [],
+      {},
+      {},
+      false,
+    );
+    const itemsById = {};
+    for (const it of items) itemsById[it.entityId] = it;
+
+    // Name lookup for the sort comparator (keyed by raw entity id).
+    const relForSort = Object.assign(
+      { _names: Object.fromEntries(topKeys.map((k) => [k, displayNames[k] || k.split(".").pop()])) },
+      reliability
+    );
+    const sortedKeys = this._sortKeys(topKeys, relForSort, nonEssential);
+
+    const rows = [];
+    for (const rowKey of sortedKeys) {
+      const members = multiMemberReps.includes(rowKey) ? rowMembers[rowKey] : null;
+      const name = displayNames[rowKey] || rowKey.split(".").pop();
+      if (members) {
+        rows.push(html`<tr class="rel-group">
+          <td class="rel-name" colspan=${colCount}>${name}</td>
+        </tr>`);
+        for (const m of members) {
+          const mName = displayNames[m] || m.split(".").pop();
+          rows.push(this._renderRow(mName, m, reliability, windowKeys, true, itemsById[m], suppressedUntil));
+        }
+      } else {
+        rows.push(this._renderRow(name, rowKey, reliability, windowKeys, false, itemsById[rowKey], suppressedUntil));
+      }
+    }
+
+    return html`<ha-card>
+      ${this._renderHeader(title, statusColor, statusText)}
+      <div class="rel-wrap">
+        <table class="rel-table">
+          <thead>
+            <tr>
+              <th class="rel-name">Entity</th>
+              ${windowKeys.map((w) => html`<th class="rel-num">${this._windowLabel(w)}</th>`)}
+              ${this._config.show_offline_events ? html`<th class="rel-num">Events</th>` : nothing}
+              ${this._config.show_mtbf ? html`<th class="rel-num">MTBF</th>` : nothing}
+              ${this._config.show_mttr ? html`<th class="rel-num">MTTR</th>` : nothing}
+              ${this._config.show_suppress_toggle ? html`<th class="rel-bell"></th>` : nothing}
+            </tr>
+          </thead>
+          <tbody>
+            ${rows.length ? rows : html`<tr><td class="rel-empty" colspan=${colCount}>No entities.</td></tr>`}
+          </tbody>
+        </table>
+      </div>
+      ${this._config.show_actions ? this._renderActions(`entity_availability_${this._config.group}`) : nothing}
+    </ha-card>`;
+  }
+
+  static get styles() {
+    return [
+      EntityAvailabilityCardBase.styles,
+      css`
+      .rel-wrap { padding: 8px 12px 12px; }
+      .rel-table { width: 100%; border-collapse: collapse; font-size: 0.9em; }
+      .rel-table th, .rel-table td { padding: 4px 8px; text-align: left; border-bottom: 1px solid var(--divider-color, #e0e0e0); }
+      .rel-table th { font-size: 11px; font-weight: 600; color: var(--eac-text-secondary); text-transform: uppercase; letter-spacing: 0.5px; }
+      .rel-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+      .rel-bell { width: 1px; white-space: nowrap; text-align: center; padding: 0 4px; }
+      .rel-name { overflow-wrap: anywhere; word-break: break-word; }
+      .rel-name-cell { display: inline-flex; align-items: center; gap: 8px; }
+      .rel-row { cursor: pointer; }
+      .rel-row:hover { background: var(--secondary-background-color, rgba(0,0,0,0.04)); }
+      .rel-row:focus-visible { outline: 2px solid var(--primary-color, #03a9f4); outline-offset: -2px; }
+      .rel-detail-row td { padding: 0 8px; border-bottom: 1px solid var(--divider-color, #e0e0e0); }
+      .rel-group td { font-weight: 600; background: var(--secondary-background-color, #f5f5f5); }
+      .rel-empty { padding: 12px; color: var(--secondary-text-color, #888); }
+    `,
+    ];
+  }
+}
+
+customElements.define(
+  "entity-availability-reliability-card",
+  EntityAvailabilityReliabilityCard
+);
+
+class EntityAvailabilityReliabilityCardEditor extends LitElement {
+  static get properties() {
+    return { hass: {}, _config: { state: true } };
+  }
+
+  setConfig(config) {
+    this._config = { ...config };
+  }
+
+  _groupOptions() {
+    if (!this.hass) return [];
+    return Object.keys(this.hass.states)
+      .filter(
+        (id) =>
+          id.startsWith("sensor.entity_availability_") &&
+          id.endsWith("_group_summary")
+      )
+      .map((id) =>
+        id
+          .replace("sensor.entity_availability_", "")
+          .replace("_group_summary", "")
+      );
+  }
+
+  // Windows the selected group actually exposes — drives the per-window
+  // checkbox list; the checkboxes only appear when the group HAS windows.
+  _selectedGroupWindows() {
+    if (!this.hass || !this._config.group) return [];
+    const st = this.hass.states[
+      `sensor.entity_availability_${this._config.group}_group_summary`
+    ];
+    const rel = st?.attributes?.reliability || {};
+    const present = new Set();
+    for (const v of Object.values(rel)) {
+      for (const w of Object.keys((v && v.availability) || {})) present.add(w);
+    }
+    return AVAILABILITY_WINDOWS.map((w) => w.key).filter((k) => present.has(k));
+  }
+
+  _updateConfig(key, value) {
+    if (!this._config) return;
+    const newConfig = { ...this._config, [key]: value };
+    Object.keys(newConfig).forEach((k) => {
+      if (newConfig[k] === undefined) delete newConfig[k];
+    });
+    this._config = newConfig;
+    this.dispatchEvent(
+      new CustomEvent("config-changed", {
+        detail: { config: this._config },
+        bubbles: true,
+        composed: true,
+      })
+    );
+  }
+
+  _valueChanged(ev) {
+    const target = ev.target;
+    const key = target.getAttribute("data-key");
+    const value =
+      target.localName === "ha-switch" ? target.checked : target.value;
+    this._updateConfig(key, value === "" ? undefined : value);
+  }
+
+  // Per-window column toggle. Absent `window_columns` = all present shown; the
+  // first toggle materializes the explicit list so individual windows can hide.
+  _toggleWindow(windowKey, checked) {
+    const present = this._selectedGroupWindows();
+    const current = Array.isArray(this._config.window_columns)
+      ? this._config.window_columns
+      : present;
+    let next = checked
+      ? [...new Set([...current, windowKey])]
+      : current.filter((w) => w !== windowKey);
+    // Keep canonical order.
+    next = present.filter((w) => next.includes(w));
+    this._updateConfig("window_columns", next);
+  }
+
+  _updateThreshold(level, value) {
+    const thresholds = { ...(this._config.availability_thresholds || { high: 99, mid: 95 }) };
+    thresholds[level] = parseInt(value, 10) || 0;
+    this._updateConfig("availability_thresholds", thresholds);
+  }
+
+  _updateColor(level, value) {
+    const colors = { ...(this._config.availability_colors || { high: "#4caf50", mid: "#ff9800", low: "#f44336" }) };
+    colors[level] = value;
+    this._updateConfig("availability_colors", colors);
+  }
+
+  render() {
+    if (!this._config) return nothing;
+    const groups = this._groupOptions();
+    const windows = this._selectedGroupWindows();
+    const shown = Array.isArray(this._config.window_columns)
+      ? this._config.window_columns
+      : windows;
+    const colorsOn = this._config.show_availability_colors !== false;
+    return html`<div class="rel-editor">
+      <label>Group</label>
+      <select data-key="group" @change=${this._valueChanged} .value=${this._config.group || ""}>
+        <option value="" ?selected=${!this._config.group}>Select a group…</option>
+        ${groups.map(
+          (g) => html`<option value=${g} ?selected=${this._config.group === g}>${g}</option>`
+        )}
+      </select>
+
+      <label>Title</label>
+      <input
+        type="text"
+        data-key="title"
+        .value=${this._config.title || ""}
+        @input=${this._valueChanged}
+        placeholder="Reliability"
+      />
+
+      <label>Sort by</label>
+      <select data-key="sort_by" @change=${this._valueChanged} .value=${this._config.sort_by || "status"}>
+        <option value="status" ?selected=${(this._config.sort_by || "status") === "status"}>Most failures first</option>
+        <option value="name_asc" ?selected=${this._config.sort_by === "name_asc"}>Name ↑ (A–Z)</option>
+        <option value="name_desc" ?selected=${this._config.sort_by === "name_desc"}>Name ↓ (Z–A)</option>
+        <option value="offline_desc" ?selected=${this._config.sort_by === "offline_desc"}>Offline events ↓</option>
+        <option value="offline_asc" ?selected=${this._config.sort_by === "offline_asc"}>Offline events ↑</option>
+        <option value="mtbf_desc" ?selected=${this._config.sort_by === "mtbf_desc"}>MTBF ↓ (most reliable)</option>
+        <option value="mtbf_asc" ?selected=${this._config.sort_by === "mtbf_asc"}>MTBF ↑ (least reliable)</option>
+        <option value="mttr_desc" ?selected=${this._config.sort_by === "mttr_desc"}>MTTR ↓ (longest outages)</option>
+        <option value="mttr_asc" ?selected=${this._config.sort_by === "mttr_asc"}>MTTR ↑ (shortest outages)</option>
+      </select>
+
+      <label>Entity Detail</label>
+      <select data-key="entity_detail" @change=${this._valueChanged} .value=${this._config.entity_detail || "off"}>
+        <option value="off" ?selected=${(this._config.entity_detail || "off") === "off"}>Off</option>
+        <option value="tooltip" ?selected=${this._config.entity_detail === "tooltip"}>Tooltip on hover</option>
+        <option value="inline" ?selected=${this._config.entity_detail === "inline"}>Always visible (inline)</option>
+      </select>
+
+      ${windows.length ? html`
+      <div class="rel-window-cols">
+        <label>Availability columns</label>
+        ${windows.map(
+          (w) => html`<label class="rel-editor-row">
+            <ha-switch
+              .checked=${shown.includes(w)}
+              @change=${(e) => this._toggleWindow(w, e.target.checked)}
+            ></ha-switch>
+            ${(AVAILABILITY_WINDOWS.find((x) => x.key === w) || {}).label || w}
+          </label>`
+        )}
+      </div>
+      ` : nothing}
+
+      <label class="rel-editor-row">
+        <ha-switch
+          data-key="show_availability_colors"
+          .checked=${colorsOn}
+          @change=${this._valueChanged}
+        ></ha-switch>
+        Color availability cells
+      </label>
+
+      <label class="rel-editor-row">
+        <ha-switch
+          data-key="show_offline_events"
+          .checked=${this._config.show_offline_events !== false}
+          @change=${this._valueChanged}
+        ></ha-switch>
+        Offline events column
+      </label>
+      <div class="rel-help">Number of times each device went offline over the observed period.</div>
+
+      <label class="rel-editor-row">
+        <ha-switch
+          data-key="show_mtbf"
+          .checked=${this._config.show_mtbf !== false}
+          @change=${this._valueChanged}
+        ></ha-switch>
+        MTBF column
+      </label>
+      <div class="rel-help">Mean Time Between Failures — average uptime between outages. Higher is more reliable. (No MTBF/MTTR sensor needs to be enabled — the data comes from the always-on Group Summary sensor.)</div>
+
+      <label class="rel-editor-row">
+        <ha-switch
+          data-key="show_mttr"
+          .checked=${this._config.show_mttr !== false}
+          @change=${this._valueChanged}
+        ></ha-switch>
+        MTTR column
+      </label>
+      <div class="rel-help">Mean Time To Recovery — average length of an outage. Lower recovers faster.</div>
+
+      <label class="rel-editor-row">
+        <ha-switch
+          data-key="show_suppress_toggle"
+          .checked=${this._config.show_suppress_toggle === true}
+          @change=${this._valueChanged}
+        ></ha-switch>
+        Per-row suppress bell
+      </label>
+
+      <label class="rel-editor-row">
+        <ha-switch
+          data-key="show_actions"
+          .checked=${this._config.show_actions === true}
+          @change=${this._valueChanged}
+        ></ha-switch>
+        Group action buttons
+      </label>
+
+      ${colorsOn && windows.length ? html`
+      <div class="threshold-section">
+        <label>Availability Colors & Thresholds</label>
+        <div class="color-row">
+          <label>High ≥</label>
+          <input type="number" min="0" max="100"
+            .value=${(this._config.availability_thresholds?.high ?? 99).toString()}
+            @input=${(e) => this._updateThreshold("high", e.target.value)} />
+          <span>%</span>
+          <input type="color"
+            .value=${this._config.availability_colors?.high || "#4caf50"}
+            @input=${(e) => this._updateColor("high", e.target.value)} />
+        </div>
+        <div class="color-row">
+          <label>Mid ≥</label>
+          <input type="number" min="0" max="100"
+            .value=${(this._config.availability_thresholds?.mid ?? 95).toString()}
+            @input=${(e) => this._updateThreshold("mid", e.target.value)} />
+          <span>%</span>
+          <input type="color"
+            .value=${this._config.availability_colors?.mid || "#ff9800"}
+            @input=${(e) => this._updateColor("mid", e.target.value)} />
+        </div>
+        <div class="color-row">
+          <label>Low below</label>
+          <input type="color"
+            .value=${this._config.availability_colors?.low || "#f44336"}
+            @input=${(e) => this._updateColor("low", e.target.value)} />
+        </div>
+      </div>
+      ` : nothing}
+    </div>`;
+  }
+
+  static get styles() {
+    return css`
+      .rel-editor { display: flex; flex-direction: column; gap: 8px; padding: 8px; }
+      .rel-editor > label { font-weight: 500; }
+      .rel-editor select, .rel-editor input[type="text"] { padding: 6px; }
+      .rel-editor-row { display: flex; align-items: center; gap: 8px; font-weight: 400; }
+      .rel-help { font-size: 0.85em; color: var(--secondary-text-color); margin: -2px 0 2px 0; }
+      .rel-window-cols { display: flex; flex-direction: column; gap: 4px; padding: 4px 0 4px 8px; }
+      .threshold-section { display: flex; flex-direction: column; gap: 6px; padding-top: 4px; border-top: 1px solid var(--divider-color, #e0e0e0); }
+      .threshold-section > label { font-weight: 500; }
+      .color-row { display: flex; align-items: center; gap: 8px; }
+      .color-row > label { min-width: 72px; }
+    `;
+  }
+}
+
+customElements.define(
+  "entity-availability-reliability-card-editor",
+  EntityAvailabilityReliabilityCardEditor
+);
 

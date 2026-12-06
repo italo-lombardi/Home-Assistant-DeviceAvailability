@@ -46,6 +46,21 @@ def _resolve_display_name(
     return resolve_display_name(hass, entity_id, use_device_names)
 
 
+def _availability_pct(components: tuple[float, float] | None) -> float | None:
+    """Per-entity availability % from an (online, total) pair, clamped + rounded.
+
+    availability_components only ever returns None or a pair with total > 0 (its
+    own total<=0 guard), so no division guard is needed here. Shared by
+    AvailabilitySensor (per-window sensor) and GroupSummarySensor (reliability
+    attribute) so both round/clamp identically — the 1-decimal rounding keeps
+    WriteDedupMixin from being defeated by sub-0.1% float drift.
+    """
+    if components is None:
+        return None
+    online, total = components
+    return round(min(online / total, 1.0) * 100, 1)
+
+
 def _format_poor_signal_device(
     hass: HomeAssistant, device, use_device_names: bool = False
 ) -> str:
@@ -807,15 +822,8 @@ class AvailabilitySensor(DedupCoordinatorSensor):
 
     @staticmethod
     def _pct(components: tuple[float, float] | None) -> float | None:
-        """Per-entity % from its (online, total) pair, clamped + rounded like before.
-
-        availability_components only ever returns None or a pair with total > 0 (its
-        own total<=0 guard), so no division guard is needed here.
-        """
-        if components is None:
-            return None
-        online, total = components
-        return round(min(online / total, 1.0) * 100, 1)
+        """Per-entity % — delegates to the shared module-level helper."""
+        return _availability_pct(components)
 
     @property
     def native_value(self) -> float | None:
@@ -959,6 +967,26 @@ class MTTRSensor(DedupCoordinatorSensor):
     _attr_entity_registry_enabled_default = False
     # No state_class: changes only on recovery events — see GroupSummarySensor.
     _attr_has_entity_name = True
+    # per_device carries mttr_minutes, which drifts as outages complete, so the
+    # map differs across ticks. Same load-bearing reasons as MTBFSensor's
+    # _unrecorded_attributes: (1) recording it stores a large attributes row per
+    # write (#108), and (2) WriteDedupMixin._ea_dedup_attrs excludes these keys
+    # from the write-dedup compare so the drift alone no longer re-arms a
+    # redundant write. Was missing here (recorded + amplifying); added in 0.8.2.
+    #
+    # NOTE on a known-benign asymmetry vs MTBFSensor: MTBF's native_value itself
+    # drifts every tick (uptime grows), so it keeps re-arming the write and its
+    # per_device never freezes. MTTR's native_value is FLAT between recoveries
+    # (both terms are recovery-booked). With per_device now stripped from the
+    # dedup compare, if a single entity completes an outage but the GROUP MEAN
+    # rounds to the same 1-decimal value, the write is skipped and this per_device
+    # map can freeze a stale entry on the live state. This is invisible today:
+    # nothing reads MTTR.per_device live (the sensor is disabled-by-default
+    # diagnostic; the reliability card reads GroupSummarySensor.reliability, which
+    # HAS the offline_events signature fold-in). If a consumer of MTTR.per_device
+    # ever appears, add an _ea_dedup_attrs override folding an offline_events-only
+    # signature, exactly like GroupSummarySensor — do not add it now (YAGNI).
+    _unrecorded_attributes = frozenset({"per_device"})
 
     def __init__(
         self,
@@ -1051,8 +1079,54 @@ class GroupSummarySensor(DedupCoordinatorSensor):
             "non_essential_entities",
             "entities_collapsed",
             "row_members",
+            # Per-entity reliability map (offline_events/mtbf_hours/mttr_minutes +
+            # per-window availability %). mtbf/mttr/availability drift every tick,
+            # so recording it stores a large row per write; and it must be excluded
+            # from the raw write-dedup compare. A compact offline_events-only
+            # signature is folded back in via _ea_dedup_attrs so a real outage
+            # still triggers a write without per-tick amplification. Added 0.8.2.
+            "reliability",
         }
     )
+
+    def _ea_dedup_attrs(self) -> Any:
+        """Fold an offline-events signature into the write-dedup compare.
+
+        ``reliability`` is unrecorded (above), so WriteDedupMixin._ea_dedup_attrs
+        strips it from the comparison. But native_value is just the entity count
+        (flat for hours), so without help the sensor would skip async_write_ha_state
+        and freeze a stale reliability map on the live state the card reads — the
+        same live-staleness class CombinedGroupSensor._ea_dedup_attrs solves. We
+        fold a compact, NON-volatile signature back in: per-entity ``offline_events``
+        only (event-driven, monotonic). mtbf_hours/mttr_minutes/availability % are
+        deliberately excluded — they drift every tick and would re-introduce the
+        per-tick write amplification. Consequence (accepted, as with display_names):
+        those drifting values on the live state refresh on the next real write — any
+        count change, offline event, battery/signal change — not every tick.
+        """
+        # Start of a dedup compare = start of an update turn. Drop the attrs memo
+        # so this compare and HA's subsequent state read share ONE fresh build
+        # (mirrors CombinedGroupSensor._ea_dedup_attrs) and never trust a dict from
+        # an earlier turn. The generation key still guards plain external reads.
+        self._attrs_cache_key = None
+        stored = super()._ea_dedup_attrs()
+        # GroupSummarySensor.extra_state_attributes always returns a populated dict,
+        # so super() (which passes non-dicts straight through) returns a dict here.
+        rel = (self.extra_state_attributes or {}).get("reliability") or {}
+        relsig = tuple(sorted((eid, r["offline_events"]) for eid, r in rel.items()))
+        return {**stored, "_ea_relsig": relsig}
+
+    def _ea_reset_cache(self) -> None:
+        """Also drop the attrs memo so a re-added instance rebuilds from scratch.
+
+        Mirrors CombinedGroupSensor: the base reset clears only the dedup triple,
+        leaving the memo populated — on a remove+re-add within one tick (reload) an
+        external attrs read before the first coordinator update could otherwise
+        serve the stale pre-removal dict.
+        """
+        super()._ea_reset_cache()
+        self._attrs_cache_key = None
+        self._attrs_cache = None
 
     def __init__(
         self,
@@ -1067,6 +1141,8 @@ class GroupSummarySensor(DedupCoordinatorSensor):
         self.entity_id = f"sensor.entity_availability_{group_slug}_group_summary"
         self._attr_translation_key = "group_summary"
         self._attr_device_info = _device_info(entry_id, group_slug, group_name)
+        self._attrs_cache_key: int | None = None
+        self._attrs_cache: dict[str, Any] | None = None
 
     @property
     def native_value(self) -> int:
@@ -1075,7 +1151,25 @@ class GroupSummarySensor(DedupCoordinatorSensor):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Return detailed group breakdown.
+        """Return the detailed group breakdown, memoized per collapse generation.
+
+        The build is non-trivial (now includes the per-entity reliability loop:
+        reliability_stats + availability_components per essential entity), and HA
+        reads this property more than once per turn (the write-dedup compare, then
+        the actual state write). Cache on the collapse generation so one tick does
+        at most one build; _ea_dedup_attrs drops the key at the start of a dedup
+        turn so the compare and the following read always share a fresh build.
+        """
+        gen = self.coordinator.collapse_generation
+        if self._attrs_cache_key == gen and self._attrs_cache is not None:
+            return self._attrs_cache
+        attrs = self._build_extra_state_attributes()
+        self._attrs_cache_key = gen
+        self._attrs_cache = attrs
+        return attrs
+
+    def _build_extra_state_attributes(self) -> dict[str, Any]:
+        """Build the detailed group breakdown.
 
         When device-collapse is active, every count/list below is computed over
         collapsed device representatives (via the coordinator's collapse-aware
@@ -1189,6 +1283,34 @@ class GroupSummarySensor(DedupCoordinatorSensor):
                 and not d.is_offline
             )
         )
+        # Per-entity reliability map for the companion reliability card. Same
+        # membership rule as the MTBF/MTTR sensors and AvailabilitySensor:
+        # exclude non-essential, include suppressed. Reuses the ungated
+        # coordinator.reliability_stats() + availability_components()/_pct so the
+        # numbers are identical to the dedicated sensors (no new computation).
+        rel_now = datetime.now(timezone.utc)
+        avail_now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+        windows = coord.entry.data.get(
+            CONF_AVAILABILITY_WINDOWS, DEFAULT_AVAILABILITY_WINDOWS
+        )
+        avail_storage = coord.availability_storage
+        reliability: dict[str, dict[str, Any]] = {}
+        for eid in coord.monitored_entities:
+            d = states.get(eid)
+            if d and d.is_non_essential:
+                continue
+            stats = coord.reliability_stats(eid, rel_now)
+            reliability[eid] = {
+                "offline_events": stats["offline_events"],
+                "mtbf_hours": stats["mtbf_hours"],
+                "mttr_minutes": stats["mttr_minutes"],
+                "availability": {
+                    w: _availability_pct(
+                        avail_storage.availability_components(eid, w, avail_now)
+                    )
+                    for w in windows
+                },
+            }
         return {
             "entry_id": self.coordinator.entry.entry_id,
             "total_entities": total,
@@ -1217,6 +1339,7 @@ class GroupSummarySensor(DedupCoordinatorSensor):
             "entities": list(self.coordinator.monitored_entities),
             "entities_collapsed": collapsed,
             "row_members": self.coordinator.collapsed_member_map(),
+            "reliability": reliability,
             "display_names": {
                 eid: _resolve_display_name(self.hass, eid, use_device_names)
                 for eid in self.coordinator.monitored_entities

@@ -61,6 +61,9 @@ What is tested (covers PRs #37, #41, #50, #52, #53, #54, #68, core, feat/non-ess
   EC53 diagnostics new schema: counts/entities/config sub-dicts present and correct (replaces flat keys)
   EC54 group_summary new attrs: essential count, stale/poor_signal count aliases
   EC55 group_summary large attrs excluded from recorder (_unrecorded_attributes) but present in state machine
+  EC155 group_summary `reliability` attr (per-entity offline_events/mtbf/mttr/availability) present +
+        live-refreshes after an offline event (unrecorded, offline_events-signature dedup) + companion
+        reliability card element registered in the served bundle
   EC59 battery level retained in battery_levels when entity goes unavailable (not wiped to None)
   EC90 PR#104: battery_levels drops the key when the reading is gone AND the entity is bad
        (dead device) — no stale % survives; the no-spurious-battery_ok guard is unit-tested
@@ -2942,7 +2945,8 @@ def _run_all_passes():
     #    the NE tier, the collapse fixture, and battery-level, which own passes.
     pass1_ecs = {
         n
-        for n in list(range(1, 93)) + [113, 114, 139, 140, 141, 142, 145, 146, 153, 154]
+        for n in list(range(1, 93))
+        + [113, 114, 139, 140, 141, 142, 145, 146, 153, 154, 155]
         if n not in ne_ecs
         and n not in collapse_ecs
         and n not in battery_level_ecs
@@ -5258,7 +5262,108 @@ for e in cfg['data']['entries']:
             )
 
     # ------------------------------------------------------------------
-    # EC59: battery level retained when entity goes unavailable (not wiped)
+    # EC155: group_summary `reliability` attr — the always-on per-entity
+    # reliability surface the companion card reads. The whole point: the data
+    # is present WITHOUT enabling the disabled-by-default MTBF/MTTR sensors.
+    # Guards that the live state carries a well-formed map (not frozen/empty),
+    # each entry has the 4 keys, availability is a dict over configured windows,
+    # and the new card element ships in the served bundle.
+    # ------------------------------------------------------------------
+    if ec_enabled(155):
+        print(
+            "\n=== EC155: group_summary reliability attr + companion card registered ===",
+            flush=True,
+        )
+        # Dedup gotcha: `reliability` is unrecorded → stripped from the write-dedup
+        # compare; only an offline_events change (the folded signature) forces a
+        # write. A cold read on a quiet group returns the LAST-published map, not a
+        # freshly recomputed one. So drive a real offline→recover on a member first
+        # (bumps its offline_event_count → flips the signature → forces the write),
+        # THEN read — this is also the live-staleness regression guard: the map the
+        # card reads MUST refresh within one offline event.
+        rel_target = ctx["entities"][0]
+        restore_and_wait(ctx)
+        before = (
+            gs(f"{prefix}_group_summary").get("attributes", {}).get("reliability") or {}
+        )
+        ev_before = (before.get(rel_target) or {}).get("offline_events", 0)
+        ss(rel_target, "unavailable", {"friendly_name": "EC155 reliability"})
+        wait()
+        ss(rel_target, "on", {"friendly_name": "EC155 reliability"})
+        wait()
+        attrs = gs(f"{prefix}_group_summary").get("attributes", {})
+        rel = attrs.get("reliability")
+        chk("EC155 reliability attr present in live state", rel is not None, True)
+        chk(
+            "EC155 reliability is a dict",
+            isinstance(rel, dict),
+            True,
+            f"type={type(rel).__name__}",
+        )
+        if isinstance(rel, dict) and rel:
+            entry = rel.get(rel_target) or {}
+            chk(
+                "EC155 reliability entry has the 4 keys",
+                set(entry.keys())
+                == {
+                    "offline_events",
+                    "mtbf_hours",
+                    "mttr_minutes",
+                    "availability",
+                },
+                True,
+                f"keys={sorted(entry.keys())}",
+            )
+            chk(
+                "EC155 availability is a dict (per-window %)",
+                isinstance(entry.get("availability"), dict),
+                True,
+            )
+            # The live-staleness guard: the offline event we just drove MUST have
+            # incremented offline_events on the live map (not frozen at `before`).
+            chk(
+                "EC155 live reliability refreshed after offline event (not stale)",
+                entry.get("offline_events", 0) >= ev_before + 1,
+                True,
+                f"before={ev_before} after={entry.get('offline_events')}",
+            )
+            # Membership: keyed by raw entity id; non-essential excluded.
+            ne = attrs.get("non_essential_entities") or []
+            chk(
+                "EC155 reliability excludes non-essential entities",
+                all(eid not in rel for eid in ne),
+                True,
+                f"ne={ne[:5]}",
+            )
+        else:
+            print(
+                "  EC155: reliability dict empty (no essential entities?) — shape checks skipped",
+                flush=True,
+            )
+        restore_and_wait(ctx)
+        # The companion card element must ship in the served bundle alongside
+        # the existing card (existing card must stay registered too).
+        try:
+            _req = urllib.request.Request(
+                BASE + "/entity_availability/entity-availability-card.js",
+                headers={"Authorization": f"Bearer {TOKEN}"},
+                method="GET",
+            )
+            with urllib.request.urlopen(_req) as _r:
+                txt = _r.read().decode("utf-8", "replace")
+            chk(
+                "EC155 existing card element still registered",
+                '"entity-availability-card"' in txt,
+                True,
+            )
+            chk(
+                "EC155 reliability card element registered in bundle",
+                '"entity-availability-reliability-card"' in txt,
+                True,
+            )
+        except Exception as e:  # pragma: no cover - served-asset probe best-effort
+            print(f"  EC155: card bundle probe skipped ({e})", flush=True)
+
     # ------------------------------------------------------------------
     if ec_enabled(59) and battery_entity and battery_sensor:
         print(
