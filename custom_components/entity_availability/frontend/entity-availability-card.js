@@ -4,7 +4,7 @@
  * Keep CARD_VERSION in sync with manifest.json "version".
  */
 
-const CARD_VERSION = "0.8.2";
+const CARD_VERSION = "0.8.3";
 
 console.info(
   `%c ENTITY-AVAILABILITY-CARD %c v${CARD_VERSION} %c — github.com/italo-lombardi `,
@@ -920,8 +920,8 @@ class EntityAvailabilityCardBase extends LitElement {
       const inAny = (list) => scanIds.some((id) => list.includes(id));
       const isOffline = inAny(monitoredOfflineEntities) || inAny(nonEssentialOfflineEntities);
       const isStale = inAny(staleEntities) || inAny(staleEntitiesNonEssential);
-      const isSuppressed = rowKey in suppressedUntil || entityId in suppressedUntil;
-      const isNonEssential = inAny(nonEssentialEntities);
+      const isSuppressed = rowKey in suppressedUntil;
+      const isNonEssential = this._neRows ? this._neRows.includes(rowKey) : inAny(nonEssentialEntities);
       // Value reads prefer the rep key, then fall back to the first member that
       // has a value — so a member-scanned flag (isLowBattery/isPoorSignal) can't
       // show its status with an empty cell when the flagged member isn't the rep
@@ -1075,9 +1075,21 @@ class EntityAvailabilityCardBase extends LitElement {
     return items;
   }
 
+  // A collapsed row is non-essential when any MEMBER is listed: the backend lists
+  // one member per row (not necessarily the row key) and collapse never mixes
+  // tiers (collapse_key = device_id + non_essential), so any == every.
+  _isNERow(rowKey, nonEssentialEntities, rowMembers, rowEntityIds) {
+    // Combined: exact row keys (a split row shares its entity_id with a row of
+    // another tier). Single groups never split, so the member scan is exact.
+    if (this._neRows) return this._neRows.includes(rowKey);
+    const ids = rowMembers?.[rowKey] || [rowEntityIds?.[rowKey] || rowKey];
+    return ids.some((id) => nonEssentialEntities.includes(id));
+  }
+
   _isSuppressed(item, suppressedUntilMap) {
-    const key = (item.rowKey != null && item.rowKey in suppressedUntilMap) ? item.rowKey
-      : item.entityId in suppressedUntilMap ? item.entityId : null;
+    const key = item.rowKey != null
+      ? (item.rowKey in suppressedUntilMap ? item.rowKey : null)
+      : (item.entityId in suppressedUntilMap ? item.entityId : null);
     return key !== null;
   }
 
@@ -1111,7 +1123,7 @@ class EntityAvailabilityCardBase extends LitElement {
     // union shows here too.
     const groupRow = this._groupRowFor(item);
 
-    const suppressedUntilIso = (item.rowKey != null && item.rowKey in suppressedUntilMap)
+    const suppressedUntilIso = item.rowKey != null
       ? suppressedUntilMap[item.rowKey]
       : suppressedUntilMap[item.entityId];
     const suppressedUntil = suppressedUntilIso === null
@@ -1656,6 +1668,8 @@ class EntityAvailabilityCard extends EntityAvailabilityCardBase {
       const asMap = (v) => (v && typeof v === "object" && !Array.isArray(v)) ? v : {};
       const allEntities = asList(attrs.entities_collapsed, attrs.entities);
       const nonEssentialEntities = asList(attrs.non_essential_entities);
+      // Older backends lack non_essential_rows: fall back to the entity-id scan.
+      this._neRows = Array.isArray(attrs.non_essential_rows) ? attrs.non_essential_rows : null;
       const nonEssentialOfflineEntities = asList(attrs.offline_entities_non_essential);
       const staleEntitiesNonEssential = asList(attrs.stale_entities_non_essential);
       const lowBatteryEntities = asList(attrs.low_battery_entities);
@@ -1698,7 +1712,7 @@ class EntityAvailabilityCard extends EntityAvailabilityCardBase {
           ${this._renderSuppressedBanner(suppressed, attrs.non_essential_suppressed || 0, Object.values(groups))}
           ${this._config.show_actions && (allEntities.length + (showNE ? nonEssentialEntities.length : 0)) > 50 ? this._renderActions(prefix) : nothing}
           ${this._config.show_groups !== false ? this._renderCombinedGroupBreakdown(groups, batteryEnabled, stalenessEnabled, this._config.show_table_icons === true) : nothing}
-          ${this._config.show_entities !== false ? this._renderEntityList(allEntities.filter(e => showNE || !nonEssentialEntities.includes(rowEntityIds[e] || e)), batteryLevels, suppressedUntil, staleEntities, offlineSince, total, lowBatteryEntities, displayNames, nonEssentialEntities, showNE ? nonEssentialOfflineEntities : [], showNE ? staleEntitiesNonEssential : [], batteryEnabled, signalEnabledCombined, signalLevels, poorSignalEntities, signalUnits, okSignalEntities, this._config.show_table_icons === true, rowEntityIds, rowMembers) : nothing}
+          ${this._config.show_entities !== false ? this._renderEntityList(allEntities.filter(e => showNE || !this._isNERow(e, nonEssentialEntities, rowMembers, rowEntityIds)), batteryLevels, suppressedUntil, staleEntities, offlineSince, total, lowBatteryEntities, displayNames, nonEssentialEntities, showNE ? nonEssentialOfflineEntities : [], showNE ? staleEntitiesNonEssential : [], batteryEnabled, signalEnabledCombined, signalLevels, poorSignalEntities, signalUnits, okSignalEntities, this._config.show_table_icons === true, rowEntityIds, rowMembers) : nothing}
           ${this._config.show_actions && (allEntities.length + (showNE ? nonEssentialEntities.length : 0)) <= 50 ? this._renderActions(prefix) : nothing}
         </ha-card>
       `;
@@ -1735,6 +1749,7 @@ class EntityAvailabilityCard extends EntityAvailabilityCardBase {
     const offlineSince = attrs.offline_since || {};
     const lastSeen = attrs.last_seen || {};
     this._lastSeen = lastSeen;
+    this._neRows = null;
     const lowBatteryEntities = attrs.low_battery_entities || [];
     const displayNames = attrs.display_names || {};
     // Feature-enabled flags: battery/staleness must NEVER appear when the
@@ -1782,7 +1797,7 @@ class EntityAvailabilityCard extends EntityAvailabilityCardBase {
         ${this._renderSuppressedBanner(suppressed, showNEStats ? nonEssentialSuppressed : 0)}
         ${this._config.show_availability ? this._renderAvailability(prefix) : nothing}
         ${this._config.show_actions && (entities.length + (showNEStats ? nonEssentialEntities.length : 0)) > 50 ? this._renderActions(prefix) : nothing}
-        ${this._config.show_entities !== false ? this._renderEntityList(entities.filter(e => showNEStats || !nonEssentialEntities.includes(e)), batteryLevels, suppressedUntil, staleEntities, offlineSince, total, lowBatteryEntities, displayNames, nonEssentialEntities, showNEStats ? nonEssentialOfflineEntities : [], showNEStats ? staleEntitiesNonEssential : [], batteryEnabled, signalEnabled, signalLevels, poorSignalEntities, signalUnits, okSignalEntities, this._config.show_table_icons === true, {}, rowMembers) : nothing}
+        ${this._config.show_entities !== false ? this._renderEntityList(entities.filter(e => showNEStats || !this._isNERow(e, nonEssentialEntities, rowMembers)), batteryLevels, suppressedUntil, staleEntities, offlineSince, total, lowBatteryEntities, displayNames, nonEssentialEntities, showNEStats ? nonEssentialOfflineEntities : [], showNEStats ? staleEntitiesNonEssential : [], batteryEnabled, signalEnabled, signalLevels, poorSignalEntities, signalUnits, okSignalEntities, this._config.show_table_icons === true, {}, rowMembers) : nothing}
         ${this._config.show_actions && (entities.length + (showNEStats ? nonEssentialEntities.length : 0)) <= 50 ? this._renderActions(prefix) : nothing}
       </ha-card>
     `;

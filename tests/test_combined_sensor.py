@@ -213,12 +213,14 @@ class TestCombinedSensorBase:
         def _unsub():
             unsub_called.append(True)
 
-        # Manually inject unsub callbacks
-        sensor._unsub_listeners = [_unsub, _unsub]
+        sensor._subs = {
+            "entry_a": (coordinators[0], _unsub),
+            "entry_b": (coordinators[1], _unsub),
+        }
         await sensor.async_will_remove_from_hass()
 
         assert len(unsub_called) == 2
-        assert sensor._unsub_listeners == []
+        assert sensor._subs == {}
 
     def test_active_coordinators_filters_unloaded(
         self, mock_hass, combined_entry, coordinators
@@ -265,8 +267,8 @@ class TestCombinedSensorBase:
             ["entry_a", "entry_b"],
         )
         await sensor.async_added_to_hass()
-        assert "entry_a" in sensor._subscribed_entry_ids
-        assert "entry_b" not in sensor._subscribed_entry_ids
+        assert "entry_a" in sensor._subs
+        assert "entry_b" not in sensor._subs
         assert len(early_calls) == 1
 
         mock_hass.data[DOMAIN]["entry_b"] = coordinators[1]
@@ -274,7 +276,7 @@ class TestCombinedSensorBase:
 
         assert len(active) == 2
         assert len(late_calls) == 1
-        assert "entry_b" in sensor._subscribed_entry_ids
+        assert "entry_b" in sensor._subs
 
     async def test_source_group_reload_resubscribes(
         self, mock_hass, combined_entry, coordinators
@@ -299,11 +301,10 @@ class TestCombinedSensorBase:
 
         sensor = self._make_sensor(mock_hass, combined_entry, coordinators)
         await sensor.async_added_to_hass()
-        assert "entry_a" in sensor._subscribed_entry_ids
+        assert "entry_a" in sensor._subs
 
-        # Simulate group A reload: old coordinator fires its unsub → evicts entry_a
-        sensor._unsub_listeners[0]()
-        assert "entry_a" not in sensor._subscribed_entry_ids
+        # Simulate group A reload: HA stores a NEW coordinator under the same
+        # entry_id and never calls the combined entity's listener remover (audit A2).
 
         new_coord = MagicMock(spec=coordinators[0].__class__)
         new_coord.entry = coordinators[0].entry
@@ -313,7 +314,7 @@ class TestCombinedSensorBase:
         mock_hass.data[DOMAIN]["entry_a"] = new_coord
 
         sensor._active_coordinators()
-        assert "entry_a" in sensor._subscribed_entry_ids
+        assert "entry_a" in sensor._subs
         assert len(new_sub_calls) == 1
 
     def test_available_true_when_at_least_one_coordinator_loaded(

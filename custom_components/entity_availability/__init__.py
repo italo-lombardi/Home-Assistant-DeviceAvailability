@@ -15,6 +15,7 @@ from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
 
 from .const import (
@@ -27,6 +28,7 @@ from .const import (
     ENTRY_TYPE_COMBINED,
     ENTRY_TYPE_GROUP,
     ENTRY_TYPE_LABEL,
+    SIGNAL_MEMBER_CHANGED,
     STORAGE_KEY_PREFIX,
     STORAGE_VERSION,
 )
@@ -157,6 +159,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await coordinator.async_config_entry_first_refresh()
 
     hass.data[DOMAIN][entry.entry_id] = coordinator
+    # Combined entities don't poll: tell them to (re-)subscribe to this coordinator.
+    async_dispatcher_send(hass, SIGNAL_MEMBER_CHANGED, entry.entry_id)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
@@ -267,6 +271,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     if not is_combined and unload_ok:
         hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
+        async_dispatcher_send(hass, SIGNAL_MEMBER_CHANGED, entry.entry_id)
 
     remaining = [
         e

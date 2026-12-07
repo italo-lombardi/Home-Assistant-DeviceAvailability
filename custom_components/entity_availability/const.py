@@ -198,3 +198,6 @@ EVENT_SIGNAL_OK = "entity_availability_signal_ok"
 # Sentinel area name for entities with no HA area assigned.
 # Parentheses signal "not a real area" and avoid colliding with user-created area names.
 NO_AREA_SENTINEL = "(No Area)"
+
+# Dispatcher signal: a member group coordinator was set up or unloaded.
+SIGNAL_MEMBER_CHANGED = f"{DOMAIN}_member_changed"

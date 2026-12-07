@@ -14,6 +14,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import (
@@ -41,6 +42,7 @@ from .const import (
     NE_OVERRIDE_ALL_NON_ESSENTIAL,
     NE_OVERRIDE_KEEP,
     NO_AREA_SENTINEL,
+    SIGNAL_MEMBER_CHANGED,
 )
 from .coordinator import EntityAvailabilityCoordinator
 from .helpers import (
@@ -181,11 +183,105 @@ def _friendly_name(
     return resolve_display_name(hass, entity_id, use_device_names)
 
 
-class CombinedSensorBase(WriteDedupMixin, SensorEntity):
+# Unrecorded CombinedGroupSensor attrs that change only on a transition or a
+# config/name edit — folded into the write-dedup compare (see _ea_dedup_attrs).
+_DEDUP_TRANSITION_KEYS = (
+    "offline_entities",
+    "offline_entities_non_essential",
+    "stale_entities",
+    "stale_entities_non_essential",
+    "low_battery_entities",
+    "low_battery_entities_non_essential",
+    "poor_signal_entities",
+    "poor_signal_entities_non_essential",
+    "ok_signal_entities",
+    "non_essential_entities",
+    "non_essential_rows",
+    "entities",
+    "entities_collapsed",
+    "row_entity_ids",
+    "display_names",
+    "offline_since",
+    "suppressed_until",
+)
+
+
+class CombinedSubscriptionMixin:
+    """Keep one listener per member coordinator *instance*.
+
+    A member options edit reloads the member, which stores a NEW coordinator
+    under the same entry_id; HA never calls the old listener removers, so an
+    entry_id-keyed "already subscribed" set would stay pinned to the dead
+    coordinator (combined entities freeze, old coordinator leaks). Keying on
+    identity re-subscribes on the swap and drops dead/removed members.
+    ``SIGNAL_MEMBER_CHANGED`` (sent on member setup/unload) pushes a re-read, so
+    the entity needs no polling.
+    """
+
+    hass: HomeAssistant
+    _combined_entry_ids: list[str]
+    _on_coordinator_update: Callable[[], None] | None = None
+
+    def _init_subscriptions(self) -> None:
+        self._subs: dict[
+            str, tuple[EntityAvailabilityCoordinator, Callable[[], None]]
+        ] = {}
+
+    def _subscribe_members(self) -> None:
+        """Create the update callback, subscribe, and listen for member swaps."""
+        self._on_coordinator_update = self._make_update_callback()
+        self._active_coordinators()
+        self.async_on_remove(  # type: ignore[attr-defined]
+            async_dispatcher_connect(
+                self.hass, SIGNAL_MEMBER_CHANGED, self._on_member_changed
+            )
+        )
+
+    def _make_update_callback(self) -> Callable[[], None]:
+        """Return the coordinator update callback. Subclasses may override."""
+
+        @callback
+        def _on_coordinator_update() -> None:
+            if self._ea_should_write():  # type: ignore[attr-defined]
+                self.async_write_ha_state()  # type: ignore[attr-defined]
+
+        return _on_coordinator_update
+
+    @callback
+    def _on_member_changed(self, entry_id: str) -> None:
+        if entry_id in self._combined_entry_ids and self._on_coordinator_update:
+            self._active_coordinators()
+            self._on_coordinator_update()
+
+    def _unsubscribe_all(self) -> None:
+        for _, unsub in self._subs.values():
+            unsub()
+        self._subs.clear()
+
+    def _active_coordinators(self) -> list[EntityAvailabilityCoordinator]:
+        domain_data = self.hass.data.get(DOMAIN, {})
+        live = {
+            eid: c
+            for eid in self._combined_entry_ids
+            if isinstance(c := domain_data.get(eid), EntityAvailabilityCoordinator)
+        }
+        if self._on_coordinator_update is not None:
+            for eid in [e for e, (c, _) in self._subs.items() if live.get(e) is not c]:
+                self._subs.pop(eid)[1]()  # dead/swapped/removed member
+            for eid, coord in live.items():
+                if eid not in self._subs:
+                    self._subs[eid] = (
+                        coord,
+                        coord.async_add_listener(self._on_coordinator_update),
+                    )
+        return list(live.values())
+
+
+class CombinedSensorBase(CombinedSubscriptionMixin, WriteDedupMixin, SensorEntity):
     """Base class for combined group sensors — handles coordinator subscriptions."""
 
     _attr_has_entity_name = True
-    _on_coordinator_update: Callable[[], None] | None = None
+    _attr_should_poll = False
 
     def _ea_current_value(self) -> Any:
         return self.native_value
@@ -202,11 +298,10 @@ class CombinedSensorBase(WriteDedupMixin, SensorEntity):
         self.hass = hass
         self._entry = entry
         self._group_slug = group_slug
-        self._subscribed_entry_ids: set[str] = set()
+        self._init_subscriptions()
         self._combined_entry_ids = combined_entry_ids
         self._ne_overrides: dict[str, str] = ne_overrides or {}
         self._attr_device_info = _device_info(entry.entry_id, group_name)
-        self._unsub_listeners: list[Callable[[], None]] = []
         # Per-tick collapsed device map: built once per combined group per tick
         # and shared across the group's sensors via the per-entry store (see
         # _dm_store / _build_device_map). _dm_full_cache is this sensor's handoff
@@ -218,62 +313,16 @@ class CombinedSensorBase(WriteDedupMixin, SensorEntity):
     async def async_added_to_hass(self) -> None:
         """Subscribe to all included coordinators."""
         await super().async_added_to_hass()
-        self._on_coordinator_update = self._make_update_callback()
-        domain_data = self.hass.data.get(DOMAIN, {})
-        for eid in self._combined_entry_ids:
-            coord = domain_data.get(eid)
-            if isinstance(coord, EntityAvailabilityCoordinator):
-                self._subscribe(eid, coord)
-
-    def _make_update_callback(self) -> Callable[[], None]:
-        """Return the coordinator update callback. Subclasses may override."""
-
-        @callback
-        def _on_coordinator_update() -> None:
-            if self._ea_should_write():
-                self.async_write_ha_state()
-
-        return _on_coordinator_update
+        self._subscribe_members()
 
     async def async_will_remove_from_hass(self) -> None:
         """Unsubscribe from all coordinators."""
-        for unsub in self._unsub_listeners:
-            unsub()
-        self._unsub_listeners.clear()
+        self._unsubscribe_all()
         self._ea_reset_cache()
         await super().async_will_remove_from_hass()
 
-    def _subscribe(self, eid: str, coord: EntityAvailabilityCoordinator) -> None:
-        """Subscribe to a coordinator and evict eid on unsub (handles reload)."""
-
-        def _unsub_and_evict(raw_unsub: Callable[[], None]) -> Callable[[], None]:
-            def _unsub() -> None:
-                raw_unsub()
-                self._subscribed_entry_ids.discard(eid)
-
-            return _unsub
-
-        raw = coord.async_add_listener(self._on_coordinator_update)
-        self._unsub_listeners.append(_unsub_and_evict(raw))
-        self._subscribed_entry_ids.add(eid)
-
     def _active_coordinators(self) -> list[EntityAvailabilityCoordinator]:
-        domain_data = self.hass.data.get(DOMAIN, {})
-        active = [
-            c
-            for eid in self._combined_entry_ids
-            if isinstance(c := domain_data.get(eid), EntityAvailabilityCoordinator)
-        ]
-        for coord in active:
-            eid = coord.entry.entry_id
-            if (
-                eid not in self._subscribed_entry_ids
-                and self._on_coordinator_update is not None
-            ):
-                self._subscribe(eid, coord)
-                _LOGGER.debug(
-                    "[%s] late-subscribed to coordinator %s", self.entity_id, eid
-                )
+        active = super()._active_coordinators()
         if len(active) != len(self._combined_entry_ids):
             _LOGGER.debug(
                 "[%s] _active_coordinators: %d/%d active",
@@ -321,13 +370,17 @@ class CombinedSensorBase(WriteDedupMixin, SensorEntity):
         Entities from use_device_names groups auto-collapse by device key.
         Drives the combined total and event downtime lookups. Memoized per tick
         in the combined entry's SHARED store (built once, read by every sensor).
-        The key is (source entry_ids, per-coord collapse_generations): it never
+        The key is (source coordinators, per-coord collapse_generations): it never
         needs an ne_overrides or owning-id term because the store is scoped per
         combined entry (ne_overrides + config are frozen for the store's
         lifetime — any change triggers a reload that destroys the store).
         """
+        # Coordinator OBJECTS (identity-hashed, ref held so the id can't be
+        # reused): a reloaded member restarts its generation near 0 under the
+        # same entry_id, so (entry_ids, generations) alone could collide with
+        # the dead coordinator's cached map.
         cache_key = (
-            tuple(c.entry.entry_id for c in coords),
+            tuple(coords),
             tuple(c.collapse_generation for c in coords),
         )
         store = self._dm_store()
@@ -568,6 +621,7 @@ class CombinedGroupSensor(CombinedSensorBase):
             "row_entity_ids",
             "row_members",
             "row_groups",
+            "non_essential_rows",
             "groups",
             "offline_entities",
             "stale_entities",
@@ -632,7 +686,22 @@ class CombinedGroupSensor(CombinedSensorBase):
                 for rep, names in (attrs.get("row_groups") or {}).items()
             )
         )
-        return {**stored, "_ea_rowsig": rowsig, "_ea_groupsig": groupsig}
+        # Unrecorded transition/config data the card reads. Since combined
+        # sensors are push-only (no 30s poll to re-publish), a swap that keeps
+        # every count flat (A recovers as B goes offline in one refresh) or a
+        # rename must still write. Ids/timestamps/names only — never drifting
+        # readings (battery_levels, signal_levels, last_seen stay excluded).
+        statesig = tuple(
+            (k, tuple(sorted(v.items())) if isinstance(v, dict) else tuple(v))
+            for k in _DEDUP_TRANSITION_KEYS
+            if (v := attrs.get(k)) is not None
+        )
+        return {
+            **stored,
+            "_ea_rowsig": rowsig,
+            "_ea_groupsig": groupsig,
+            "_ea_statesig": statesig,
+        }
 
     def __init__(
         self, hass, entry, group_name, group_slug, combined_entry_ids, ne_overrides=None
@@ -873,7 +942,7 @@ class CombinedGroupSensor(CombinedSensorBase):
         attrs during ``async_write_ha_state`` — no ``await`` between, so state
         cannot change mid-cycle.
 
-        The memo is keyed on the same ``(entry_ids, collapse_generations)`` tuple
+        The memo is keyed on the same ``(coordinators, collapse_generations)`` tuple
         the device map uses, so a raw external read (template/UI poll) rebuilds as
         soon as any member coordinator advances its generation. On the write path,
         ``_ea_dedup_attrs`` additionally forces a rebuild at the top of every turn
@@ -883,10 +952,7 @@ class CombinedGroupSensor(CombinedSensorBase):
         generation key covers external reads, the per-turn clear covers dedup.
         """
         active = self._active_coordinators()
-        key = (
-            tuple(c.entry.entry_id for c in active),
-            tuple(c.collapse_generation for c in active),
-        )
+        key = (tuple(active), tuple(c.collapse_generation for c in active))
         if self._attrs_cache_key == key and self._attrs_cache is not None:
             return self._attrs_cache
         attrs = self._build_extra_state_attributes(active)
@@ -1211,8 +1277,10 @@ class CombinedGroupSensor(CombinedSensorBase):
                 signal_levels[rk] = d.signal_level
             if d.signal_unit is not None:
                 signal_units[rk] = d.signal_unit
-            if d.is_suppressed and d.suppress_until is not None:
-                suppressed_until[rk] = d.suppress_until.isoformat()
+            if d.is_suppressed:  # None = indefinite; key presence = suppressed
+                suppressed_until[rk] = (
+                    d.suppress_until.isoformat() if d.suppress_until else None
+                )
             if d.offline_since is not None:
                 offline_since[rk] = d.offline_since.isoformat()
             # DeviceState only tracks `last_changed` (the coordinator reads
@@ -1272,7 +1340,17 @@ class CombinedGroupSensor(CombinedSensorBase):
             "non_essential": non_essential,
             "non_essential_online": non_essential_online,
             "non_essential_offline": non_essential_offline,
-            "non_essential_entities": _eids(non_essential_entities),
+            # Includes suppressed NE (matches the per-group summary) so the card
+            # can hide a suppressed NE row when non-essential display is off.
+            "non_essential_entities": _eids(_m(lambda d: d.is_non_essential)),
+            # Row keys (not entity ids): an entity NE in one member and essential
+            # in another splits into two rows sharing an entity_id, so only the
+            # row key tells the card which row is non-essential.
+            "non_essential_rows": list(
+                dict.fromkeys(
+                    rep_of.get(rk, rk) for rk in _m(lambda d: d.is_non_essential)
+                )
+            ),
             "battery_powered": battery_powered,
             "battery_enabled": battery_enabled,
             "staleness_enabled": staleness_enabled,
@@ -1316,7 +1394,7 @@ class CombinedGroupSensor(CombinedSensorBase):
             "suppressed_until": suppressed_until,
             "offline_since": offline_since,
             "last_seen": last_seen,
-            "ok_signal_entities": _eids(list(ok_signal_eids)),
+            "ok_signal_entities": _eids(sorted(ok_signal_eids)),  # stable order
             "offline_entities": _eids(offline_entities),
             "stale_entities": _eids(stale_entities),
             "poor_signal_entities": _eids(poor_signal_entities),

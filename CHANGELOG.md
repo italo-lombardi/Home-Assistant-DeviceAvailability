@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.8.3] - Unreleased
+
+### Fixed
+- **Unsaved state is now flushed when Home Assistant stops.** Home Assistant does not unload integrations on shutdown, so the final save only ran on reload/unload; a restart could lose up to 5 minutes of changes — a recovery (re-firing `recovered` after boot and inflating MTTR), a suppression, a statistics reset, or the latest availability buckets. The group now saves any unsaved change on HA stop, matching the 0.7.1 promise that final state is flushed on shutdown.
+- **Combined groups keep following their member groups after a member is edited.** Editing a member group's options reloads it with a new coordinator; combined entities stayed attached to the old one. The combined `any_offline` binary sensor froze once its members were reloaded, and every reload leaked the old coordinator. Combined entities now re-subscribe to the new coordinator immediately, release the old one, never reuse the old member's cached device map, and go `unavailable` when all members are unloaded.
+- **Combined sensors no longer write recorder rows for unrecorded attribute changes.** They were polled by Home Assistant every 30 s, bypassing the write de-duplication, so each change to an unrecorded attribute (e.g. a signal level moving within the same band) wrote a new history row. They are now push-updated only, like the per-group sensors.
+- **Card: collapsed non-essential rows are hidden when non-essential display is off.** With device collapse on, a non-essential device's row stayed visible when the listed member was not the row's representative entity. On combined cards a suppressed non-essential entity was shown among the essential rows; the combined summary's `non_essential_entities` now includes suppressed entities, matching the per-group summary. When the same entity is non-essential in one member group and essential in another (two rows), the card now hides only the non-essential row, using the new unrecorded `non_essential_rows` attribute (row keys); previously the essential row was hidden too.
+- **Combined cards show and can undo indefinite suppressions.** The combined summary's `suppressed_until` omitted entities suppressed without an end time (what the card's own suppress button does), so the card showed them as unsuppressed and could not unsuppress them. They are now listed with `null`, matching the per-group summary. Suppression on a combined card is matched by row, so suppressing an entity in one member group no longer marks that entity's row from another member group as suppressed.
+
 ## [0.8.2] - 2026-12-06
 
 ### Added

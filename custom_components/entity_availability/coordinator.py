@@ -14,6 +14,7 @@ from typing import Any
 
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -165,6 +166,7 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
             self._signal_map = entry.data.get(CONF_SIGNAL_ENTITY_MAP, {})
         # Registry listeners for live label re-resolution (label groups only).
         self._unsub_registry: list[CALLBACK_TYPE] = []
+        self._unsub_stop: CALLBACK_TYPE | None = None
         self._label_refresh_timer: CALLBACK_TYPE | None = None
         self._availability_storage = AvailabilityStorage()
         store_kwargs = (
@@ -476,6 +478,17 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
         await super().async_config_entry_first_refresh()
         self._setup_state_listeners()
         self._setup_registry_listeners()
+        # HA stop does NOT unload config entries, so async_shutdown's final save
+        # never runs on restart. Flush here; Store defers the write to FINAL_WRITE.
+        self._unsub_stop = self.hass.bus.async_listen_once(
+            EVENT_HOMEASSISTANT_STOP, self._async_flush_on_stop
+        )
+
+    async def _async_flush_on_stop(self, _event: Event) -> None:
+        """Persist dirty state when HA stops (listen_once: handle now spent)."""
+        self._unsub_stop = None
+        if self._dirty:
+            await self._async_save_storage()
 
     async def async_shutdown(self) -> None:
         """Clean up on unload.
@@ -519,6 +532,9 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
         for unsub in self._unsub_registry:
             unsub()
         self._unsub_registry = []
+        if self._unsub_stop is not None:
+            self._unsub_stop()
+            self._unsub_stop = None
         if self._label_refresh_timer is not None:
             self._label_refresh_timer()
             self._label_refresh_timer = None
@@ -537,11 +553,14 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
         re-arms the poll timer via ``_schedule_refresh`` whenever ``self._listeners``
         is non-empty, and ``_schedule_refresh`` itself has no shutdown guard. On the
         real reload/unload path this cannot re-arm after ``async_shutdown`` because
-        HA removes the coordinator's listeners during ``async_unload_platforms``
-        (which runs before the on-unload ``async_shutdown`` hook), so ``_listeners``
-        is already empty. This guard makes that safety independent of HA's
-        unload ORDERING: a CancelledError unwinding through a suspended refresh — or
-        any other caller — can never re-create the 30s timer we just cancelled.
+        HA removes the member's OWN entities' listeners during
+        ``async_unload_platforms`` (which runs before the on-unload
+        ``async_shutdown`` hook). Combined entities' listeners are NOT removed by
+        HA; they detach themselves on ``SIGNAL_MEMBER_CHANGED`` (see
+        ``CombinedSubscriptionMixin``), so until then ``_listeners`` may be
+        non-empty. This guard makes the safety independent of HA's unload
+        ORDERING: a CancelledError unwinding through a suspended refresh — or any
+        other caller — can never re-create the 30s timer we just cancelled.
         """
         if self._shutdown_requested:
             return
