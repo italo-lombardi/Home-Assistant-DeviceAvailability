@@ -289,3 +289,71 @@ async def test_schedule_refresh_noops_after_shutdown(
         coord._shutdown_requested = False
         coord._schedule_refresh()
         base_sched.assert_called_once()
+
+
+async def test_ha_stop_flushes_dirty_storage(
+    mock_hass: HomeAssistant, mock_config_entry
+) -> None:
+    """HA stop does NOT unload config entries, so async_shutdown's final save
+    never runs on a restart. The STOP listener must flush dirty state itself
+    (audit A1: up to SAVE_MIN_INTERVAL of suppressions/recoveries/buckets lost).
+
+    MUTATION: remove the EVENT_HOMEASSISTANT_STOP listener -> save not awaited -> red.
+    """
+    from homeassistant.config_entries import ConfigEntryState
+    from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+
+    hass = mock_hass
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    coord = hass.data[DOMAIN][mock_config_entry.entry_id]
+
+    with patch.object(coord, "_async_save_storage", new_callable=AsyncMock) as save:
+        coord._dirty = False
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+        await hass.async_block_till_done()
+        save.assert_not_awaited()  # clean -> no write
+
+    # listen_once is spent; a second coordinator run with dirty state:
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    coord = hass.data[DOMAIN][mock_config_entry.entry_id]
+    with patch.object(coord, "_async_save_storage", new_callable=AsyncMock) as save:
+        coord._dirty = True
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+        await hass.async_block_till_done()
+        save.assert_awaited_once()
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert coord._unsub_stop is None
+
+
+async def test_unload_after_stop_fired_does_not_remove_spent_listener(
+    mock_hass: HomeAssistant, mock_config_entry, caplog
+) -> None:
+    """Unload after STOP already fired must not call the spent listen_once
+    remover (HA logs 'Unable to remove unknown job listener'); unload before
+    STOP must detach it so a later STOP does not touch the dead coordinator.
+    """
+    from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+
+    hass = mock_hass
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    assert "Unable to remove unknown job listener" not in caplog.text
+
+    # Unload-before-STOP: listener detached, STOP is a no-op for this coordinator.
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    coord = hass.data[DOMAIN][mock_config_entry.entry_id]
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    assert coord._unsub_stop is None
+    with patch.object(coord, "_async_save_storage", new_callable=AsyncMock) as save:
+        coord._dirty = True
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+        await hass.async_block_till_done()
+        save.assert_not_awaited()

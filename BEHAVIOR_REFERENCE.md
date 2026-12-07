@@ -454,6 +454,19 @@ on a combined group; only the `entry_id` it matches on differs.
   string (never the internal `row_key`). Collapse applies when the owning group
   has both *use device names* and *collapse devices* on.
 
+**Live member tracking.** Combined entities are push-updated by their member
+groups' coordinators — they are not polled. Editing a member group's options
+reloads it with a new coordinator; the combined entities re-subscribe to it
+immediately (and release the old one), and show `unavailable` once **every**
+member group is unloaded. The summary's entity lists and display names
+republish on every transition or rename even when every count stays flat (one
+entity recovering as another goes offline), and so does the per-member
+`groups` breakdown when only one member changes (e.g. a shared entity
+suppressed in one member group). (Before 0.8.3 the combined `any_offline` binary sensor
+froze after its members were reloaded, and combined sensors were polled every
+30 s, which wrote a recorder row whenever an unrecorded attribute such as
+`signal_levels` moved.)
+
 **Extra payload key.** Combined payloads carry **`source_groups`** — the sorted
 list of owning individual-group names for that entity — which the per-group
 events do **not** have. Beyond `entity_id` / `group` / `entry_id` /
@@ -546,6 +559,13 @@ The **same** retention value governs RAM pruning, the on-disk serialization, and
 the prune applied immediately after load — RAM is never trimmed tighter than the
 file. Pruning runs at load and once per save (never on the per-bucket write hot
 path).
+
+**When the file is written.** Changes are marked dirty and saved at most once
+per 5 minutes (`SAVE_MIN_INTERVAL`, wall clock) on the poll tick. A final save of
+any unsaved change also runs on **HA stop** (written at HA's final-write stage)
+and on **unload/reload** of the group — so a normal restart never rolls back a
+recovery, a suppression, a statistics reset or the last buckets. (Before 0.8.3
+HA stop did not trigger it: up to 5 minutes were lost on every restart.)
 
 > **History is not recovered by widening.** Narrowing a window discards buckets
 > beyond the new (shorter) retention on the next save; widening the window again

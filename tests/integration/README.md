@@ -39,6 +39,12 @@ shapes.
 EA_SMOKE_TOKEN=<access_token> python3 tests/integration/smoke.py --all --skip-setup
 ```
 
+**EC160 restarts Home Assistant** (it proves unsaved state is flushed on HA stop)
+and therefore skips unless you opt in with `EA_SMOKE_ALLOW_RESTART=1`. Only opt in
+when no other session or user depends on that HA instance. It runs as the last
+`--all` pass; in a devcontainer, where `homeassistant.restart` leaves hass stopped,
+it relaunches hass itself with the same command as the dev task.
+
 Passes (each restricted to its family via an internal EC filter):
 
 | Pass | Target group capability | ECs |

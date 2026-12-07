@@ -282,10 +282,13 @@ class TestCombinedGroupAnyOfflineBinarySensor:
         def _unsub():
             unsub_called.append(True)
 
-        sensor._unsub_listeners = [_unsub, _unsub]
+        sensor._subs = {
+            "entry_a": (coordinators[0], _unsub),
+            "entry_b": (coordinators[1], _unsub),
+        }
         await sensor.async_will_remove_from_hass()
         assert len(unsub_called) == 2
-        assert sensor._unsub_listeners == []
+        assert sensor._subs == {}
 
     # -- active coordinators --
 
@@ -323,8 +326,8 @@ class TestCombinedGroupAnyOfflineBinarySensor:
             ["entry_a", "entry_b"],  # full desired set
         )
         await sensor.async_added_to_hass()
-        assert "entry_a" in sensor._subscribed_entry_ids
-        assert "entry_b" not in sensor._subscribed_entry_ids
+        assert "entry_a" in sensor._subs
+        assert "entry_b" not in sensor._subs
         assert len(early_calls) == 1
 
         # entry_b comes online later
@@ -333,7 +336,7 @@ class TestCombinedGroupAnyOfflineBinarySensor:
 
         assert len(active) == 2
         assert len(late_calls) == 1
-        assert "entry_b" in sensor._subscribed_entry_ids
+        assert "entry_b" in sensor._subs
         assert coordinators[0] in active
 
     async def test_source_group_reload_resubscribes(
@@ -365,13 +368,10 @@ class TestCombinedGroupAnyOfflineBinarySensor:
             ["entry_a", "entry_b"],
         )
         await sensor.async_added_to_hass()
-        assert "entry_a" in sensor._subscribed_entry_ids
+        assert "entry_a" in sensor._subs
 
-        # Simulate group A reload: old coordinator fires its unsub listeners
-        # (which evicts entry_a from _subscribed_entry_ids), then new coordinator
-        # object replaces it in hass.data
-        sensor._unsub_listeners[0]()  # fires the wrapped unsub → evicts entry_a
-        assert "entry_a" not in sensor._subscribed_entry_ids
+        # Simulate group A reload: HA stores a NEW coordinator under the same
+        # entry_id and never calls the combined entity's listener remover (audit A2).
 
         new_coord = MagicMock(spec=coordinators[0].__class__)
         new_coord.entry = coordinators[0].entry
@@ -381,7 +381,7 @@ class TestCombinedGroupAnyOfflineBinarySensor:
         mock_hass.data[DOMAIN]["entry_a"] = new_coord
 
         sensor._active_coordinators()
-        assert "entry_a" in sensor._subscribed_entry_ids
+        assert "entry_a" in sensor._subs
         assert len(new_sub_calls) == 1
 
     def test_available_false_when_all_coordinators_unloaded(

@@ -66,6 +66,11 @@ What is tested (covers PRs #37, #41, #50, #52, #53, #54, #68, core, feat/non-ess
         reliability card element registered in the served bundle
   EC156 group_summary `reliability_non_essential` attr present + partitions the monitored set with
         `reliability` (disjoint, NE-map keys all non-essential, same 4-key entry shape)
+  EC157 (0.8.3 A2) combined any_offline/offline_count follow member groups after BOTH are reloaded
+  EC158 (0.8.3 A3) combined_summary writes no state_changed for unrecorded-only changes (good-state flips)
+  EC159 (0.8.3 A5) combined suppressed_until lists suppress_indefinitely as null; unsuppress removes it
+  EC160 (0.8.3 A1) suppression made <5 min before an HA restart survives it (flush on HA stop).
+        DISRUPTIVE: restarts HA; skips unless EA_SMOKE_ALLOW_RESTART=1; last --all pass
   EC59 battery level retained in battery_levels when entity goes unavailable (not wiped to None)
   EC90 PR#104: battery_levels drops the key when the reading is gone AND the entity is bad
        (dead device) — no stale % survives; the no-spurious-battery_ok guard is unit-tested
@@ -2995,6 +3000,14 @@ def _run_all_passes():
     leak_ecs = {152}
     if _any_grp:
         passes.append(("leak-guard", _any_grp, "", leak_ecs))
+    # 8) 0.8.3 audit ECs (A2/A3/A5): self-provision their own groups + combined.
+    audit_083_ecs = {157, 158, 159}
+    if _any_grp:
+        passes.append(("audit-0.8.3", _any_grp, "", audit_083_ecs))
+    # 9) EC160 (A1) restarts HA — MUST stay the LAST pass; skips unless
+    #    EA_SMOKE_ALLOW_RESTART=1.
+    if _any_grp:
+        passes.append(("restart-flush", _any_grp, "", {160}))
 
     # DARK report: a family whose target is missing.
     dark = []
@@ -9771,6 +9784,17 @@ for e in cfg['data']['entries']:
                 api("DELETE", f"/api/config/config_entries/entry/{ec154_g1}")
 
     # ------------------------------------------------------------------
+    # EC157-EC159 (0.8.3 audit A2/A3/A5): combined groups follow member reloads,
+    # don't write recorder rows for unrecorded-only changes, and list indefinite
+    # suppressions. EC160 (A1): unsaved state survives a real HA restart.
+    # All self-provision 'EA Fix EC15x' groups (auto-torn-down by prefix).
+    # ------------------------------------------------------------------
+    if any(ec_enabled(n) for n in (157, 158, 159)):
+        _run_audit_083_ecs()
+    if ec_enabled(160):
+        _run_ec160_restart_flush()
+
+    # ------------------------------------------------------------------
     # EC125: async_remove_entry — storage file deleted when entry is removed
     # This calls the HA delete-entry API, then checks the .storage file is gone.
     # Runs last; does NOT restore (entry is gone). Only for isolated smoke runs
@@ -9836,6 +9860,336 @@ for e in cfg['data']['entries']:
         f"low_battery_count={_lbc.get('state') if _lbc else 'n/a'} (expected 0)",
         flush=True,
     )
+
+
+# ---------------------------------------------------------------------------
+# 0.8.3 audit ECs (A1/A2/A3/A5). Self-provisioned throwaway groups + combined.
+# ---------------------------------------------------------------------------
+
+
+def _entry_state(entry_id):
+    for e in api("GET", "/api/config/config_entries/entry"):
+        if e.get("entry_id") == entry_id:
+            return e.get("state")
+    return None
+
+
+def _wait_loaded(entry_ids, timeout=20):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if all(_entry_state(e) == "loaded" for e in entry_ids):
+            return True
+        time.sleep(0.5)
+    return False
+
+
+def _find_state(substr, domain="sensor", suffix=""):
+    for st in api("GET", "/api/states"):
+        eid = st.get("entity_id", "")
+        if eid.startswith(domain + ".") and substr in eid and eid.endswith(suffix):
+            return eid
+    return None
+
+
+def _mk_audit_combined(tag):
+    """Two single-entity groups (fake sensor.ea_fix_<tag>_a/_b) + a combined over
+    both. Returns (g1, g2, combined, ent_a, ent_b) or None on any failure (the
+    caller FAILS loud: combined plumbing is under test, never a silent skip)."""
+    ent_a, ent_b = f"sensor.ea_fix_{tag}_a", f"sensor.ea_fix_{tag}_b"
+    ss(ent_a, "on", {"friendly_name": f"EA Fix {tag} A"})
+    ss(ent_b, "on", {"friendly_name": f"EA Fix {tag} B"})
+    made = []
+    for name, ent in (("G1", ent_a), ("G2", ent_b)):
+        fid, r = _create_group(f"{_FIX_PREFIX}{tag.upper()} {name}", [ent])
+        if r.get("type") != "create_entry":
+            api("DELETE", f"/api/config/config_entries/flow/{fid}")
+            return None, made
+        made.append(r["result"]["entry_id"])
+    if not _wait_loaded(made):
+        return None, made
+    r = api(
+        "POST", "/api/config/config_entries/flow", {"handler": "entity_availability"}
+    )
+    f = r["flow_id"]
+    r_u = api(
+        "POST", f"/api/config/config_entries/flow/{f}", {"entry_type": "combined_group"}
+    )
+    tmap = json.loads(
+        r_u.get("description_placeholders", {}).get("eid_title_map", "{}")
+    )
+    if not all(g in tmap for g in made):
+        api("DELETE", f"/api/config/config_entries/flow/{f}")
+        return None, made
+    submit = {"combined_name": f"{_FIX_PREFIX}{tag.upper()} Combined"}
+    for g in made:
+        submit[tmap[g]] = "keep"
+    r_c = api("POST", f"/api/config/config_entries/flow/{f}", submit)
+    if r_c.get("type") != "create_entry":
+        api("DELETE", f"/api/config/config_entries/flow/{f}")
+        return None, made
+    made.append(r_c["result"]["entry_id"])
+    _wait_loaded(made)
+    wait(5)
+    return (made[0], made[1], made[2], ent_a, ent_b), made
+
+
+def _drop_entries(made):
+    for eid in reversed(made):  # combined first
+        try:
+            api("DELETE", f"/api/config/config_entries/entry/{eid}")
+        except Exception:
+            pass
+
+
+def _state_changed_count(entity_id, trigger_fn, grace, trigger_seconds):
+    """Count state_changed events for entity_id while trigger_fn runs + grace s.
+
+    ``trigger_seconds`` must cover trigger_fn's full runtime: capture_events only
+    waits ``timeout`` for the trigger to finish, so a shorter value both truncates
+    the counting window and leaves the trigger thread running into later ECs.
+    """
+    evs = capture_events(
+        "state_changed",
+        trigger_fn,
+        timeout=trigger_seconds + 30,
+        post_trigger_grace=grace,
+    )
+    return sum(1 for e in evs if e.get("entity_id") == entity_id)
+
+
+def _run_audit_083_ecs():
+    if not _WS_AVAILABLE:
+        print("  EC157-159: SKIP — websocket-client not installed", flush=True)
+        return
+    fx, made = _mk_audit_combined("ec157")
+    try:
+        chk(
+            "EC157-159 throwaway groups + combined created",
+            fx is not None,
+            True,
+            str(made),
+        )
+        if fx is None:
+            return
+        g1, g2, comb, ent_a, ent_b = fx
+        any_off = _find_state("combined_ea_fix_ec157", "binary_sensor", "_any_offline")
+        off_cnt = _find_state("combined_ea_fix_ec157", "sensor", "_offline_count")
+        summary = _find_state("combined_ea_fix_ec157", "sensor", "_combined_summary")
+        chk(
+            "EC157-159 combined entities found",
+            all((any_off, off_cnt, summary)),
+            True,
+            f"{any_off} {off_cnt} {summary}",
+        )
+        if not all((any_off, off_cnt, summary)):
+            return
+
+        if ec_enabled(157):
+            # A2: reload BOTH members (an options edit does this); pre-0.8.3 the
+            # combined any_offline binary stayed attached to the dead coordinators.
+            print(
+                "\n=== EC157: combined follows reloaded member groups ===", flush=True
+            )
+            reload_entry({"entry_id": g1})
+            reload_entry({"entry_id": g2})
+            wait(65)  # clear the 60s startup grace each reload re-armed
+            ss(ent_a, "unavailable", {"friendly_name": "EA Fix ec157 A"})
+            got = wait_for(lambda: gs(any_off)["state"], "on", timeout=120)
+            chk("EC157 combined any_offline ON after members reloaded", got, "on")
+            chk("EC157 combined offline_count == 1", gs(off_cnt)["state"], "1")
+            ss(ent_a, "on", {"friendly_name": "EA Fix ec157 A"})
+            wait_for(lambda: gs(any_off)["state"], "off", timeout=120)
+
+        if ec_enabled(158):
+            # A3: combined sensors are push-only. Flipping a member between two
+            # GOOD states moves only the unrecorded last_seen -> no recorded
+            # change -> no recorder row. Pre-0.8.3 the 30s poll wrote ~1/tick.
+            print(
+                "\n=== EC158: combined summary no write on unrecorded-only change ===",
+                flush=True,
+            )
+            # Clear the 60s startup grace (armed at group creation) before
+            # counting when EC157 did not already run it down.
+            wait(35 if ec_enabled(157) else 65)
+
+            def _flip():
+                for i in range(6):
+                    ss(
+                        ent_b,
+                        "off" if i % 2 == 0 else "on",
+                        {"friendly_name": "EA Fix ec157 B"},
+                    )
+                    time.sleep(20)
+
+            n = _state_changed_count(summary, _flip, grace=35, trigger_seconds=120)
+            chk("EC158 combined_summary state_changed during good-state flips", n, 0)
+
+        if ec_enabled(159):
+            # A5: suppress_indefinitely (what the card's bell calls) must appear in
+            # the combined summary's suppressed_until with a null value.
+            print(
+                "\n=== EC159: combined lists indefinite suppression (null) ===",
+                flush=True,
+            )
+            api(
+                "POST",
+                "/api/services/entity_availability/suppress_indefinitely",
+                {"entity_id": ent_a, "group": g1},
+            )
+            got = wait_for(
+                lambda: (
+                    ent_a in (gs(summary)["attributes"].get("suppressed_until") or {})
+                ),
+                True,
+                timeout=60,
+            )
+            chk("EC159 indefinitely-suppressed entity listed", got, True)
+            chk(
+                "EC159 indefinite value is null",
+                (gs(summary)["attributes"].get("suppressed_until") or {}).get(
+                    ent_a, "missing"
+                ),
+                None,
+            )
+            api(
+                "POST",
+                "/api/services/entity_availability/unsuppress",
+                {"entity_id": ent_a, "group": g1},
+            )
+            got = wait_for(
+                lambda: (
+                    ent_a in (gs(summary)["attributes"].get("suppressed_until") or {})
+                ),
+                False,
+                timeout=60,
+            )
+            chk("EC159 unsuppress removes the key", got, False)
+    except Exception as e:
+        chk("EC157-159 flow completed", False, True, str(e))
+    finally:
+        _drop_entries(made)
+
+
+_HA_DIR = "/workspaces/home-assistant-core"
+_HASS_BIN = "/home/vscode/.local/ha-venv/bin/hass"
+# The hass PYTHON process only (anchored to argv[0]): a `sh -c` launcher wrapper
+# is the same instance and must never be counted as a second one.
+_HASS_PY_PATTERN = "^[^ ]*python[^ ]* .*(bin/hass|-m homeassistant) -c"
+
+
+def _hass_running():
+    import subprocess
+
+    r = subprocess.run(
+        ["pgrep", "-f", _HASS_PY_PATTERN], capture_output=True, check=False
+    )
+    return r.returncode == 0
+
+
+def _api_up():
+    try:
+        api("GET", "/api/")
+        return True
+    except Exception:
+        return False
+
+
+def _run_ec160_restart_flush():
+    """A1: a change made <5 min before a restart (inside SAVE_MIN_INTERVAL) must
+    survive. Pre-0.8.3 HA stop did not flush (entries aren't unloaded on stop).
+
+    DISRUPTIVE: restarts the whole HA instance. Opt-in via EA_SMOKE_ALLOW_RESTART=1
+    and only when no other session depends on this HA. In the devcontainer,
+    `homeassistant.restart` exits hass with code 100 and nothing relaunches it, so
+    this EC relaunches hass itself (same command as the dev task).
+    """
+    import os
+    import subprocess
+
+    print("\n=== EC160: unsaved suppression survives an HA restart ===", flush=True)
+    if os.environ.get("EA_SMOKE_ALLOW_RESTART") != "1":
+        print("  EC160: SKIP — set EA_SMOKE_ALLOW_RESTART=1 (restarts HA)", flush=True)
+        return
+    ent = "sensor.ea_fix_ec160_a"
+    ss(ent, "on", {"friendly_name": "EA Fix ec160 A"})
+    made = []
+    try:
+        fid, r = _create_group(_FIX_PREFIX + "EC160 Restart", [ent])
+        chk("EC160 group created", r.get("type"), "create_entry", str(r))
+        if r.get("type") != "create_entry":
+            api("DELETE", f"/api/config/config_entries/flow/{fid}")
+            return
+        gid = r["result"]["entry_id"]
+        made.append(gid)
+        _wait_loaded([gid])
+        wait(40)  # first tick saves (fresh coordinator) -> next save gated 300s
+        api(
+            "POST",
+            "/api/services/entity_availability/suppress_indefinitely",
+            {"entity_id": ent, "group": gid},
+        )
+        wait(3)
+        try:
+            api("POST", "/api/services/homeassistant/restart", {})
+        except Exception:
+            pass
+        deadline = time.time() + 60
+        while time.time() < deadline and _api_up():
+            time.sleep(1)
+        # HA's stop (stop stage -> FINAL_WRITE -> exit 100) can exceed 30s on a
+        # loaded instance. Relaunch ONLY once the process is gone; if it is still
+        # alive at the ceiling, FAIL loud and never start a second hass.
+        deadline = time.time() + 240
+        while time.time() < deadline and _hass_running():
+            time.sleep(1)
+        if _hass_running():
+            chk(
+                "EC160 old hass exited after restart request",
+                False,
+                True,
+                "still running at 240s",
+            )
+            return
+        if not _api_up():
+            subprocess.Popen(
+                [
+                    "sh",
+                    "-c",
+                    f"cd {_HA_DIR} && {_HASS_BIN} -c ./config > /tmp/ha-boot.log 2>&1",
+                ],
+                start_new_session=True,
+            )
+        deadline = time.time() + 300
+        while time.time() < deadline and not _api_up():
+            time.sleep(3)
+        chk("EC160 HA back after restart", _api_up(), True)
+        n_hass = subprocess.run(
+            # Count the python process only (anchored to argv[0]): each launch is a
+            # `sh -c` wrapper + its python child, which is ONE instance.
+            ["pgrep", "-cf", _HASS_PY_PATTERN],
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout.strip()
+        chk("EC160 exactly one hass instance after relaunch", n_hass, "1")
+        _wait_loaded([gid], timeout=120)
+        summ = _find_state("ea_fix_ec160_restart", "sensor", "_group_summary")
+        got = wait_for(
+            lambda: (
+                ent
+                in (
+                    (gs_safe(summ) or {}).get("attributes", {}).get("suppressed_until")
+                    or {}
+                )
+            ),
+            True,
+            timeout=90,
+        )
+        chk("EC160 suppression survived the restart (flushed on HA stop)", got, True)
+    except Exception as e:
+        chk("EC160 flow completed", False, True, str(e))
+    finally:
+        _drop_entries(made)
 
 
 if __name__ == "__main__":
