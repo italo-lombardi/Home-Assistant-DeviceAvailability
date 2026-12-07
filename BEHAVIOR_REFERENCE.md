@@ -428,8 +428,9 @@ lists (`offline_entities`, `low_battery_entities`, `stale_entities`,
 `poor_signal_entities`, …), display names and row map are unrecorded, but any
 change to them still publishes a new state — e.g. one device's battery recovering
 as another's drops in the same refresh keeps `low_battery` at 1 but moves the
-list. Drifting readings (`battery_levels`, `signal_levels`, `last_seen`) do not
-trigger a write on their own.
+list. Drifting readings (`battery_levels`, `signal_levels`, `last_seen`) and
+`ok_signal_entities` (the good/ok edge has no hysteresis) do not trigger a write
+on their own; they refresh with the next write.
 
 ---
 

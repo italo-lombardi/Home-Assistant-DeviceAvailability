@@ -41,7 +41,8 @@ TRANSITION_KEYS = (
     "low_battery_entities_non_essential",
     "poor_signal_entities",
     "poor_signal_entities_non_essential",
-    "ok_signal_entities",
+    # ponytail: ok_signal_entities left out — good/ok has no hysteresis, so a
+    # reading hovering at that edge would write every tick (display-only list).
     "non_essential_entities",
     "non_essential_rows",
     "entities",
