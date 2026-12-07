@@ -149,7 +149,8 @@ entity enters a configured bad state (or goes missing)
 Stale catches an entity that is **reachable** (`available`) but has silently
 stopped sending data — a frozen sensor that still answers but never updates.
 Disabled by default (`staleness_threshold = 0`); only evaluated when the
-threshold is > 0 and a state is present.
+threshold is > 0, a state is present, and the entity is not in a bad state — an
+offline (or cooling-down) entity is never stale, however long it stays down.
 
 **Which timestamp counts** (option `staleness_use_last_updated`, default off):
 
@@ -611,7 +612,10 @@ of a **non-negative, in-window** downtime. The rules below all serve it:
   downtime — the part before suppression began **and** any part after it ends if the
   device is still down — because the availability percentage records nothing during
   suppression; counting the suppressed span would make the two metrics disagree on
-  the same outage. An outage can never *open* while suppressed. The device's
+  the same outage. An outage can never *open* while suppressed: a device that goes
+  down while suppressed opens its outage once suppression ends, and only the part
+  after suppression ended is booked, even though its "offline since" is the moment
+  it actually went down. The device's
   displayed "offline since" and the recovery event's `downtime_seconds` stay the full
   physical outage; only the reliability counter excludes the suppressed interval.
 - **Reset while down.** `reset_statistics` forgets the past (completed outages,

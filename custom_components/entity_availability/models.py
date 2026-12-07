@@ -17,6 +17,9 @@ class DeviceState:
     is_offline: bool = False
     is_degraded: bool = False
     is_stale: bool = False
+    # Last-activity time that tripped the current stale flag (set on the rising
+    # edge, echoed by stale_recovered). Transient: a restart re-detects stale.
+    stale_since: datetime | None = None
     is_low_battery: bool = False
     is_suppressed: bool = False
     is_non_essential: bool = False
@@ -64,8 +67,10 @@ class DeviceState:
     # then books only the remainder [booked_until, now], never re-adding the
     # pre-portion. Keeps offline_since the TRUE physical start (card/display/payload
     # read it) while the reliability counter tracks its own progress. Cleared when
-    # the outage ends. Persisted so a restart mid-post-suppression outage doesn't
-    # re-book the pre-portion.
+    # the outage ends. Also set (as a fence) when suppression ends with no outage
+    # open, so an outage that began while suppressed books only post-suppression
+    # time. Persisted so a restart mid-post-suppression outage doesn't re-book the
+    # pre-portion.
     reliability_booked_until: datetime | None = None
 
 

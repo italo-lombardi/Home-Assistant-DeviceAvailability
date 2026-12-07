@@ -315,11 +315,31 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
         Books `[eff_start, suppressed_at]` (observed, pre-suppression) into
         total_offline_seconds and advances reliability_booked_until to `now`, so the
         eventual normal recovery books only the post-suppression remainder and the
-        suppressed span is never counted. No-op if the device isn't in a booked
-        outage-while-suppressed state. offline_since is NOT touched (card/display/
+        suppressed span is never counted. offline_since is NOT touched (card/display/
         payload keep the true physical start); the count is unchanged (one event).
+
+        Not in an open outage but bad NOW: the outage opens after suppression
+        ends, with offline_since backdated to cooldown_start or the entity's
+        last_changed (possibly inside the suppressed span). Fence the booking at
+        `now` minus the bad time observed BEFORE suppression (a device already in
+        cooldown when suppressed), so recovery books exactly pre + post and never
+        the suppressed span. A healthy device gets no fence (a stale fence would
+        swallow a later outage after a backward clock jump); a fence left by an
+        outage that never opens is cleared when the device is next seen healthy.
         """
-        if not (device.is_offline and device.offline_since and device.suppressed_at):
+        if device.suppressed_at is None:
+            return
+        if not (device.is_offline and device.offline_since):
+            state = self.hass.states.get(device.entity_id)
+            if state is not None and state.state not in self._bad_states:
+                return
+            pre = 0.0
+            if device.cooldown_start and device.cooldown_start < device.suppressed_at:
+                start = device.cooldown_start
+                if device.monitored_since and device.monitored_since > start:
+                    start = device.monitored_since
+                pre = max(0.0, (device.suppressed_at - start).total_seconds())
+            device.reliability_booked_until = now - timedelta(seconds=pre)
             return
         eff_start = device.offline_since
         if device.monitored_since and device.monitored_since > eff_start:
@@ -384,6 +404,13 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
             eff_start = device.offline_since
             if device.monitored_since and device.monitored_since > eff_start:
                 eff_start = device.monitored_since
+            # Already-booked part (mid-outage suppression) or fenced suppressed
+            # span: the open outage only accrues from the fence, as recovery will.
+            if (
+                device.reliability_booked_until
+                and device.reliability_booked_until > eff_start
+            ):
+                eff_start = device.reliability_booked_until
             in_progress = max(0.0, (now - eff_start).total_seconds())
         if completed <= 0:
             return {
@@ -1483,9 +1510,11 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
 
             # Staleness check. Uses last_updated when configured (advances on any
             # state write, including unchanged-value reports); otherwise last_changed.
+            # Only a REACHABLE entity can be stale: a bad-state (offline/cooldown)
+            # entity is never flagged, so a long outage fires no `stale`.
             is_stale = False
             stale_ts = None
-            if self._staleness_threshold > 0 and state:
+            if self._staleness_threshold > 0 and state and not is_bad:
                 # last_updated advances on same-value writes that never fire
                 # state_changed, so read directly from HA state each poll.
                 stale_ts = (
@@ -1663,6 +1692,12 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                             "offline",
                         )
                     )
+                elif device.reliability_booked_until is not None:
+                    # Fence from a suppression that ended while bad, but the outage
+                    # never opened (recovered within cooldown): drop it so it can't
+                    # clamp a later, unrelated outage.
+                    device.reliability_booked_until = None
+                    self._dirty = True
                 device.cooldown_start = None
                 self._availability_storage.record_online(entity_id, elapsed, now)
 
@@ -1679,6 +1714,7 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
             # Degraded = not offline but battery low or stale
             if is_stale and not device.is_stale:
                 device.is_stale = True
+                device.stale_since = stale_ts or now
                 pending_events.append(
                     (
                         EVENT_STALE,
@@ -1686,7 +1722,7 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                             "entity_id": entity_id,
                             "group": self.group_name,
                             "entry_id": self.entry.entry_id,
-                            "stale_since": (stale_ts or now).isoformat(),
+                            "stale_since": device.stale_since.isoformat(),
                         },
                         "stale",
                     )
@@ -1700,7 +1736,10 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                             "entity_id": entity_id,
                             "group": self.group_name,
                             "entry_id": self.entry.entry_id,
-                            "stale_since": (stale_ts or now).isoformat(),
+                            # Onset, not the recovery write that just reset age.
+                            "stale_since": (
+                                device.stale_since or stale_ts or now
+                            ).isoformat(),
                         },
                         "stale",
                     )

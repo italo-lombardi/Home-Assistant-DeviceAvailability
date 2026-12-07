@@ -5006,6 +5006,202 @@ async def test_reliability_recover_after_unsuppress_books_observed_only(
     assert device_a.last_downtime_seconds == pytest.approx(1561.0, abs=15.0)
 
 
+@pytest.mark.parametrize("end", ["unsuppress", "expiry"])
+async def test_reliability_outage_opened_during_suppression_books_post_only(
+    mock_hass: HomeAssistant, mock_config_entry, end: str
+) -> None:
+    """A8: the device goes bad WHILE suppressed. Once suppression ends the outage
+    opens with offline_since backdated to last_changed (inside the suppressed
+    span); only the observed post-suppression part may be booked (§11).
+
+    MUTATION: drop the not-offline fence in _book_observed_pre_suppression -> red.
+    """
+    hass = mock_hass
+    hass.states.async_set("binary_sensor.device_a", STATE_ON)
+    t0 = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+    with patch.object(
+        EntityAvailabilityCoordinator, "_async_save_storage", new_callable=AsyncMock
+    ):
+        coord = EntityAvailabilityCoordinator(hass, mock_config_entry)
+        coord._last_update = None
+        with freeze_time(t0):
+            await coord._async_update_data()
+        device_a = coord.device_states["binary_sensor.device_a"]
+        until = t0 + timedelta(minutes=60) if end == "expiry" else None
+        with freeze_time(t0 + timedelta(minutes=1)):
+            coord.suppress_entity("binary_sensor.device_a", until)
+        with freeze_time(t0 + timedelta(minutes=10)):
+            hass.states.async_set("binary_sensor.device_a", STATE_UNAVAILABLE)
+            await coord._async_update_data()
+        assert device_a.is_offline is False  # suppressed: no outage yet
+        with freeze_time(t0 + timedelta(minutes=60, seconds=30)):
+            if end == "unsuppress":
+                coord.unsuppress_entity("binary_sensor.device_a")
+            await coord._async_update_data()  # suppression over -> outage opens
+        assert device_a.is_suppressed is False
+        assert device_a.is_offline is True
+        assert device_a.offline_since == t0 + timedelta(minutes=10)  # physical start
+        hass.states.async_set("binary_sensor.device_a", STATE_ON)
+        with freeze_time(t0 + timedelta(minutes=70, seconds=30)):
+            await coord._async_update_data()
+    assert device_a.offline_event_count == 1
+    # Booked = [suppression end, recovery] = 600 s, not the 3630 s incl. suppressed.
+    assert device_a.total_offline_seconds == pytest.approx(600.0, abs=15.0)
+    # Event payload downtime stays the full physical outage.
+    assert device_a.last_downtime_seconds == pytest.approx(3630.0, abs=15.0)
+
+
+async def test_reliability_cooldown_before_suppression_books_pre_and_post(
+    mock_hass: HomeAssistant, mock_config_entry
+) -> None:
+    """A8: bad (in cooldown, not yet offline) BEFORE suppression. Booked =
+    observed pre-suppression bad time + post-suppression time, never the
+    suppressed span (§11: outage start backdated to the cooldown start).
+
+    MUTATION: drop the `pre` back-off of the fence -> red (pre part lost).
+    """
+    hass = mock_hass
+    t0 = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+    with patch.object(
+        EntityAvailabilityCoordinator, "_async_save_storage", new_callable=AsyncMock
+    ):
+        coord = EntityAvailabilityCoordinator(hass, mock_config_entry)
+        coord._last_update = None
+        coord._cooldown = 600
+        with freeze_time(t0):
+            hass.states.async_set("binary_sensor.device_a", STATE_ON)
+            await coord._async_update_data()
+        device_a = coord.device_states["binary_sensor.device_a"]
+        with freeze_time(t0 + timedelta(minutes=10)):
+            hass.states.async_set("binary_sensor.device_a", STATE_UNAVAILABLE)
+            await coord._async_update_data()  # cooldown starts at t0+10m
+        assert device_a.is_offline is False
+        with freeze_time(t0 + timedelta(minutes=13)):
+            coord.suppress_entity("binary_sensor.device_a")  # 180 s observed bad
+        with freeze_time(t0 + timedelta(minutes=60)):
+            coord.unsuppress_entity("binary_sensor.device_a")
+            await coord._async_update_data()  # outage opens, since t0+10m
+        assert device_a.is_offline is True
+        assert device_a.offline_since == t0 + timedelta(minutes=10)
+        # Open-outage stats accrue from the fence too (no suppressed span).
+        with freeze_time(t0 + timedelta(minutes=65)):
+            hass.states.async_set("binary_sensor.device_a", STATE_ON)
+            await coord._async_update_data()
+    assert device_a.offline_event_count == 1
+    assert device_a.total_offline_seconds == pytest.approx(180.0 + 300.0, abs=5.0)
+
+
+async def test_reliability_pre_suppression_part_clamped_to_monitoring_start(
+    mock_hass: HomeAssistant, mock_config_entry
+) -> None:
+    """A8: the pre-suppression bad time never reaches back before monitoring
+    began (F1), even though cooldown_start is backdated to last_changed.
+
+    MUTATION: drop the monitored_since clamp on the pre part -> red.
+    """
+    hass = mock_hass
+    t0 = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+    with freeze_time(t0 - timedelta(hours=1)):
+        hass.states.async_set("binary_sensor.device_a", STATE_UNAVAILABLE)
+    with patch.object(
+        EntityAvailabilityCoordinator, "_async_save_storage", new_callable=AsyncMock
+    ):
+        coord = EntityAvailabilityCoordinator(hass, mock_config_entry)
+        coord._last_update = None
+        coord._startup_time = t0  # startup grace holds the offline edge
+        with freeze_time(t0 + timedelta(seconds=10)):
+            await coord._async_update_data()
+        device_a = coord.device_states["binary_sensor.device_a"]
+        assert device_a.is_offline is False
+        assert device_a.cooldown_start == t0 - timedelta(hours=1)
+        with freeze_time(t0 + timedelta(seconds=20)):
+            coord.suppress_entity("binary_sensor.device_a")
+        with freeze_time(t0 + timedelta(minutes=30)):
+            coord.unsuppress_entity("binary_sensor.device_a")
+            await coord._async_update_data()
+        assert device_a.is_offline is True
+        with freeze_time(t0 + timedelta(minutes=35)):
+            hass.states.async_set("binary_sensor.device_a", STATE_ON)
+            await coord._async_update_data()
+    # [monitored_since t0+10s, suppressed t0+20s] = 10 s + post 300 s.
+    assert device_a.total_offline_seconds == pytest.approx(310.0, abs=5.0)
+
+
+async def test_reliability_open_outage_stats_exclude_suppressed_span(
+    mock_hass: HomeAssistant, mock_config_entry
+) -> None:
+    """A8: while the outage that began during suppression is still open, MTBF's
+    in-progress downtime starts at the fence, as the recovery booking will.
+
+    MUTATION: drop the reliability_booked_until clamp in reliability_stats -> red.
+    """
+    hass = mock_hass
+    t0 = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+    with patch.object(
+        EntityAvailabilityCoordinator, "_async_save_storage", new_callable=AsyncMock
+    ):
+        coord = EntityAvailabilityCoordinator(hass, mock_config_entry)
+        coord._last_update = None
+        with freeze_time(t0):
+            hass.states.async_set("binary_sensor.device_a", STATE_ON)
+            await coord._async_update_data()
+        device_a = coord.device_states["binary_sensor.device_a"]
+        device_a.offline_event_count = 1  # one completed earlier outage
+        device_a.total_offline_seconds = 0.0
+        with freeze_time(t0 + timedelta(minutes=1)):
+            coord.suppress_entity("binary_sensor.device_a")
+        with freeze_time(t0 + timedelta(minutes=10)):
+            hass.states.async_set("binary_sensor.device_a", STATE_UNAVAILABLE)
+        with freeze_time(t0 + timedelta(minutes=600)):
+            coord.unsuppress_entity("binary_sensor.device_a")
+            await coord._async_update_data()
+        assert device_a.is_offline is True
+        stats = coord.reliability_stats(
+            "binary_sensor.device_a", t0 + timedelta(minutes=610)
+        )
+    # uptime = 610 min monitored - 10 min post-suppression downtime = 600 min.
+    assert stats["mtbf_hours"] == pytest.approx(10.0, abs=0.1)
+
+
+async def test_reliability_healthy_unsuppress_leaves_no_fence(
+    mock_hass: HomeAssistant, mock_config_entry
+) -> None:
+    """A8: unsuppressing a HEALTHY device sets no booking fence, and a fence from
+    an outage that never opened is cleared once the device is seen healthy — a
+    leftover fence would swallow a later outage after a backward clock jump.
+
+    MUTATION: fence unconditionally / drop the healthy-tick clear -> red.
+    """
+    hass = mock_hass
+    t0 = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+    with patch.object(
+        EntityAvailabilityCoordinator, "_async_save_storage", new_callable=AsyncMock
+    ):
+        coord = EntityAvailabilityCoordinator(hass, mock_config_entry)
+        coord._last_update = None
+        with freeze_time(t0):
+            hass.states.async_set("binary_sensor.device_a", STATE_ON)
+            await coord._async_update_data()
+        device_a = coord.device_states["binary_sensor.device_a"]
+        with freeze_time(t0 + timedelta(minutes=1)):
+            coord.suppress_entity("binary_sensor.device_a")
+        with freeze_time(t0 + timedelta(minutes=2)):
+            coord.unsuppress_entity("binary_sensor.device_a")
+        assert device_a.reliability_booked_until is None
+        # Bad at suppression end, but recovers inside the cooldown: fence cleared.
+        with freeze_time(t0 + timedelta(minutes=3)):
+            coord.suppress_entity("binary_sensor.device_a")
+            hass.states.async_set("binary_sensor.device_a", STATE_UNAVAILABLE)
+        with freeze_time(t0 + timedelta(minutes=4)):
+            coord.unsuppress_entity("binary_sensor.device_a")
+        assert device_a.reliability_booked_until is not None
+        with freeze_time(t0 + timedelta(minutes=4, seconds=10)):
+            hass.states.async_set("binary_sensor.device_a", STATE_ON)
+            await coord._async_update_data()
+    assert device_a.is_offline is False
+    assert device_a.reliability_booked_until is None
+
+
 async def test_reliability_booked_until_survives_restart(
     mock_hass: HomeAssistant, mock_config_entry
 ) -> None:
@@ -6152,6 +6348,99 @@ async def test_bus_events_stale_transition(
 
 
 @pytest.mark.asyncio
+async def test_offline_entity_is_never_stale(
+    mock_hass: HomeAssistant, mock_config_data
+) -> None:
+    """A6: an entity unavailable for longer than the stale threshold is offline,
+    not stale — no `stale` event, not in the stale payload list, and no spurious
+    `stale_recovered` when it comes back (§1/§4: stale = reachable but silent).
+
+    MUTATION: drop `and not is_bad` from the staleness gate -> red.
+    """
+    hass = mock_hass
+    stale_events: list = []
+    stale_rec: list = []
+    hass.bus.async_listen("entity_availability_stale", stale_events.append)
+    hass.bus.async_listen("entity_availability_stale_recovered", stale_rec.append)
+    config = {
+        **mock_config_data,
+        CONF_ENTITIES: ["binary_sensor.device_a"],
+        CONF_STALENESS_THRESHOLD: 1,
+    }
+    entry = MockConfigEntry(domain=DOMAIN, title="T", data=config, entry_id="a6")
+    entry.add_to_hass(hass)
+    old = datetime.now(timezone.utc) - timedelta(minutes=30)
+    with patch.object(
+        EntityAvailabilityCoordinator, "_async_save_storage", new_callable=AsyncMock
+    ):
+        coord = EntityAvailabilityCoordinator(hass, entry)
+        coord._last_update = None
+        coord._startup_time = None
+        hass.states._states["binary_sensor.device_a"] = State(
+            "binary_sensor.device_a",
+            STATE_UNAVAILABLE,
+            {},
+            last_changed=old,
+            last_updated=old,
+        )
+        await coord._async_update_data()
+        await coord._async_update_data()
+        await hass.async_block_till_done()
+        device = coord.device_states["binary_sensor.device_a"]
+        assert device.is_offline is True
+        assert device.is_stale is False
+        assert coord._stale_entity_ids() == []
+        assert stale_events == []
+
+        hass.states.async_set("binary_sensor.device_a", STATE_ON)
+        await coord._async_update_data()
+        await hass.async_block_till_done()
+    assert device.is_offline is False
+    assert stale_rec == []
+
+
+async def test_stale_recovered_carries_stale_onset(
+    mock_hass: HomeAssistant, mock_config_data
+) -> None:
+    """A7: stale_recovered.stale_since is when the data went stale (same as the
+    stale event), not the fresh write that ended it (§4).
+
+    MUTATION: emit `(stale_ts or now)` on the falling edge again -> red.
+    """
+    hass = mock_hass
+    events: list = []
+    hass.bus.async_listen("entity_availability_stale", events.append)
+    hass.bus.async_listen("entity_availability_stale_recovered", events.append)
+    config = {
+        **mock_config_data,
+        CONF_ENTITIES: ["binary_sensor.device_a"],
+        CONF_STALENESS_THRESHOLD: 1,
+        CONF_STALENESS_USE_LAST_UPDATED: True,  # read live state each poll
+    }
+    entry = MockConfigEntry(domain=DOMAIN, title="T", data=config, entry_id="a7")
+    entry.add_to_hass(hass)
+    old = datetime.now(timezone.utc) - timedelta(minutes=5)
+    with patch.object(
+        EntityAvailabilityCoordinator, "_async_save_storage", new_callable=AsyncMock
+    ):
+        coord = EntityAvailabilityCoordinator(hass, entry)
+        coord._last_update = None
+        hass.states._states["binary_sensor.device_a"] = State(
+            "binary_sensor.device_a", STATE_ON, {}, last_changed=old, last_updated=old
+        )
+        await coord._async_update_data()
+        hass.states.async_set("binary_sensor.device_a", "off")  # fresh data
+        await hass.async_block_till_done()
+        await coord._async_update_data()
+        await hass.async_block_till_done()
+    assert [e.event_type for e in events] == [
+        "entity_availability_stale",
+        "entity_availability_stale_recovered",
+    ]
+    assert events[1].data["stale_since"] == events[0].data["stale_since"]
+    assert events[1].data["stale_since"] == old.isoformat()
+
+
 async def test_bus_events_stale_no_refire_when_unchanged(
     mock_hass: HomeAssistant, mock_config_data
 ) -> None:
