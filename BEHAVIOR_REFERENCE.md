@@ -467,10 +467,16 @@ on a combined group; only the `entry_id` it matches on differs.
     attribute by the number of entities that are both low and offline.
 - **A shared entity relays once per edge.** When an entity is in several member
   groups, each member fires its own event, at its own time (cooldown, startup
-  grace and thresholds are per group). The combined group relays the **first**
-  member's going-bad event and drops the others; it relays the recovery once the
-  **last** member that still had the entity bad recovers. Only members that
-  monitor the entity as essential and unsuppressed count.
+  grace and thresholds are per group). The combined group follows its **own
+  row** for the entity — the same row its counts use: it relays the going-bad
+  event once that row goes bad and the recovery once it is good again, dropping
+  the rest, so a relayed event's count always includes (or no longer includes)
+  the entity. When the members' settings for the entity match, the row is one
+  member's view (an unsuppressed member wins over a suppressed one; otherwise
+  the first member listed), so another member confirming earlier (e.g. shorter
+  cooldown) is not relayed. With differing settings each member has its own row
+  and the first one to go bad is relayed. Only members that monitor the entity
+  as essential and unsuppressed count.
 - The payload `entity_id` is the **collapse representative's bare entity_id**
   string (never the internal `row_key`). Collapse applies when the owning group
   has both *use device names* and *collapse devices* on.

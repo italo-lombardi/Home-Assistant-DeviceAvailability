@@ -4669,7 +4669,7 @@ class TestApplyNeOverride:
             mock_hass, combined, "C", "c", ["ea"], {"ea": NE_OVERRIDE_ALL_ESSENTIAL}
         )
 
-        count, entities, _, owner_entry_ids = sensor._relay_fleet_snapshot(
+        count, entities, _, owner_entry_ids, _ = sensor._relay_fleet_snapshot(
             "sensor.ne_x", "offline"
         )
         # Override promotes ne_x to essential: count sees it AND the gate elects ea.
@@ -4708,7 +4708,7 @@ class TestApplyNeOverride:
             mock_hass, combined, "C", "c", ["ea"], {"ea": NE_OVERRIDE_ALL_NON_ESSENTIAL}
         )
 
-        count, entities, _, owner_entry_ids = sensor._relay_fleet_snapshot(
+        count, entities, _, owner_entry_ids, _ = sensor._relay_fleet_snapshot(
             "sensor.ess_x", "offline"
         )
         # Override demotes ess_x to NE: count drops it AND the gate drops ea —
@@ -4748,12 +4748,13 @@ async def _relay_pair(mock_hass, combined_entry, coordinators):
 async def test_relay_when_only_higher_id_owner_transitions(
     mock_hass, combined_entry, coordinators
 ) -> None:
-    """A12: the lower-id member has not confirmed the outage (longer cooldown,
-    grace, other thresholds); the member that did fire is relayed, and so is its
-    recovery. MUTATION: restore the min-entry_id-only gate -> red (0, 0)."""
+    """A12: the lower-id member does not count the entity (suppressed there), so
+    the combined row is the higher-id member's; its offline and recovery relay.
+    MUTATION: restore the min-entry_id-only gate -> red (0, 0)."""
     _, fire, off, rec, relayed = await _relay_pair(
         mock_hass, combined_entry, coordinators
     )
+    coordinators[0]._device_states["binary_sensor.b1"].is_suppressed = True
     b = coordinators[1]._device_states["binary_sensor.b1"]
     b.is_offline = True
     fire("entity_availability_offline", "entry_b")
@@ -4762,13 +4763,16 @@ async def test_relay_when_only_higher_id_owner_transitions(
     fire("entity_availability_recovered", "entry_b")
     await mock_hass.async_block_till_done()
     assert (len(relayed(off)), len(relayed(rec))) == (1, 1)
+    assert relayed(off)[0].data["offline_count"] == 1
 
 
-async def test_relay_staggered_owners_fire_once_each_way(
+async def test_relay_follows_merged_row_not_first_firing_owner(
     mock_hass, combined_entry, coordinators
 ) -> None:
-    """Both members confirm at different times: one offline relay; recovered only
-    once the LAST owner recovers. MUTATION: drop the open/other-bad checks -> red."""
+    """R5: same config in both members merges to entry_a's state. entry_b firing
+    first (shorter cooldown) does not move the combined count, so it is not
+    relayed; entry_a's later offline is, with offline_count 1 (was: 0, then the
+    real one dropped). MUTATION: drop the merged_bad checks -> red."""
     _, fire, off, rec, relayed = await _relay_pair(
         mock_hass, combined_entry, coordinators
     )
@@ -4776,20 +4780,22 @@ async def test_relay_staggered_owners_fire_once_each_way(
     b = coordinators[1]._device_states["binary_sensor.b1"]
     b.is_offline = True
     fire("entity_availability_offline", "entry_b")
+    await mock_hass.async_block_till_done()
+    assert relayed(off) == []
     a.is_offline = True
     fire("entity_availability_offline", "entry_a")
     await mock_hass.async_block_till_done()
-    assert len(relayed(off)) == 1
-    a.is_offline = False
-    fire("entity_availability_recovered", "entry_a")
-    await mock_hass.async_block_till_done()
-    assert relayed(rec) == []  # entry_b still offline
+    assert [e.data["offline_count"] for e in relayed(off)] == [1]
     b.is_offline = False
     fire("entity_availability_recovered", "entry_b")
     await mock_hass.async_block_till_done()
-    assert len(relayed(rec)) == 1
-    # A duplicate recovery for an already-closed edge is not relayed again.
+    assert relayed(rec) == []  # merged row (entry_a) still offline
+    a.is_offline = False
     fire("entity_availability_recovered", "entry_a")
+    await mock_hass.async_block_till_done()
+    assert [e.data["offline_count"] for e in relayed(rec)] == [0]
+    # A duplicate recovery for an already-closed edge is not relayed again.
+    fire("entity_availability_recovered", "entry_b")
     await mock_hass.async_block_till_done()
     assert len(relayed(rec)) == 1
 
@@ -4803,12 +4809,27 @@ async def test_relay_self_heals_edge_after_missed_recovery(
         mock_hass, combined_entry, coordinators
     )
     sensor._relay_open.add(("binary_sensor.b1", "offline"))
-    coordinators[1]._device_states["binary_sensor.b1"].is_offline = True
-    fire("entity_availability_offline", "entry_b")
+    coordinators[0]._device_states["binary_sensor.b1"].is_offline = True
+    fire("entity_availability_offline", "entry_a")
     await mock_hass.async_block_till_done()
     assert len(relayed(off)) == 1
     await sensor.async_will_remove_from_hass()
     assert not sensor._relay_open and not sensor._relay_seen
+
+
+async def test_relay_drops_sibling_while_edge_open(
+    mock_hass, combined_entry, coordinators
+) -> None:
+    """Edge open and another owner still bad: a sibling's rising is a duplicate."""
+    _, fire, off, _rec, relayed = await _relay_pair(
+        mock_hass, combined_entry, coordinators
+    )
+    coordinators[0]._device_states["binary_sensor.b1"].is_offline = True
+    fire("entity_availability_offline", "entry_a")
+    coordinators[1]._device_states["binary_sensor.b1"].is_offline = True
+    fire("entity_availability_offline", "entry_b")
+    await mock_hass.async_block_till_done()
+    assert len(relayed(off)) == 1
 
 
 async def test_relay_drops_event_from_ineligible_owner(

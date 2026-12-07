@@ -753,9 +753,10 @@ class CombinedGroupSensor(CombinedSensorBase):
 
     def _relay_fleet_snapshot(
         self, flipped_entity_id: str, cat: str
-    ) -> tuple[int, list[str], list[str], list[str]]:
+    ) -> tuple[int, list[str], list[str], list[str], bool]:
         """Fresh per-event fleet recompute. Returns (count, sorted entities,
-        source_groups, owner_entry_ids) for flipped_entity_id. Local only — never
+        source_groups, owner_entry_ids, merged_bad) for flipped_entity_id;
+        ``merged_bad`` is whether any merged combined row of it matches `cat`. Local only — never
         touches state. ``owner_entry_ids`` is the sorted entry_ids of the currently
         active member coordinators that own flipped_entity_id — the relay gates its
         fire on being the first of these, so an entity shared across N member groups
@@ -784,27 +785,29 @@ class CombinedGroupSensor(CombinedSensorBase):
         # Private, uncached build off the live device_states — never read or write
         # the per-combined-entry shared device-map store (invariant #1).
         merged, rep_of, _ = self._device_map_of(coords)
+
         # dict.fromkeys dedups by entity_id while preserving sorted order: a shared
         # entity split into divergent rows (no shared udn — see _device_map_of /
         # _collapsed_match_count) maps to the same entity_id, so the relayed event's
         # {cat}_count and {cat}_entities count it ONCE, matching the combined count
         # sensors. Without this the event payload re-inflates the shared entity (2)
         # and lists its entity_id twice.
+        def counted(d: Any) -> bool:
+            return predicate(d) and not d.is_suppressed and not d.is_non_essential
+
         entities = list(
             dict.fromkeys(
                 sorted(
                     merged[rk].entity_id
-                    for rk in self._collapsed_match(
-                        merged,
-                        rep_of,
-                        lambda d: (
-                            predicate(d)
-                            and not d.is_suppressed
-                            and not d.is_non_essential
-                        ),
-                    )
+                    for rk in self._collapsed_match(merged, rep_of, counted)
                 )
             )
+        )
+        # The combined view of the flipped entity (any of its merged rows, before
+        # device collapse): what the combined counts reflect, so the relay gate
+        # follows it rather than whichever owner happened to fire.
+        merged_bad = any(
+            d.entity_id == flipped_entity_id and counted(d) for d in merged.values()
         )
         # source_groups for the flipped entity: bare-entity_id → owning group names,
         # straight from device_states across all coords (NOT _dm_rk_groups, which
@@ -844,7 +847,7 @@ class CombinedGroupSensor(CombinedSensorBase):
             and not d.is_non_essential
         ]
         owner_entry_ids = sorted(coord.entry.entry_id for coord in firing_owners)
-        return len(entities), entities, groups, owner_entry_ids
+        return len(entities), entities, groups, owner_entry_ids, merged_bad
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
@@ -911,18 +914,22 @@ class CombinedGroupSensor(CombinedSensorBase):
                 return
 
             entity_id = src.get("entity_id")
-            count, entities, source_groups, owner_entry_ids = (
+            count, entities, source_groups, owner_entry_ids, merged_bad = (
                 self._relay_fleet_snapshot(entity_id, cat)
             )
             # Single-fire gate per (entity, category) edge. An entity shared across
             # N member groups makes each coordinator fire its own child event, at its
             # own time (cooldowns, grace and thresholds are per group). Only eligible
             # owners (essential, unsuppressed — the count predicate) may relay.
-            #   rising: the FIRST owner to fire relays and opens the edge; siblings
-            #     firing later are dropped — unless no other owner is still bad
+            # The edge follows the MERGED combined row (what the combined counts
+            # show), not whichever owner fires first: shared entities with the
+            # same config merge to one owner's state, so a sibling with a shorter
+            # cooldown can fire before that row (and the count) moves.
+            #   rising: relays and opens the edge once the merged row is bad;
+            #     later siblings are dropped — unless no other owner is still bad
             #     (the previous recovery was missed: self-heal a stuck edge).
-            #   falling: relays once no other owner is still bad, closing the edge;
-            #     a second falling for an already-closed edge is dropped.
+            #   falling: relays once the merged row is good, closing the edge; a
+            #     second falling for an already-closed edge is dropped.
             # (Replaces "min entry_id only", which dropped every event when the
             # lowest-id owner had not transitioned itself.)
             if src_entry_id not in owner_entry_ids:
@@ -932,11 +939,11 @@ class CombinedGroupSensor(CombinedSensorBase):
                 entity_id, cat, owner_entry_ids, src_entry_id
             )
             if event_name in _RELAY_RISING:
-                if key in self._relay_open and other_bad:
+                if not merged_bad or (key in self._relay_open and other_bad):
                     return
                 self._relay_open.add(key)
             else:
-                if other_bad or (
+                if merged_bad or (
                     key in self._relay_seen and key not in self._relay_open
                 ):
                     return
