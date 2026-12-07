@@ -1699,7 +1699,16 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                     device.reliability_booked_until = None
                     self._dirty = True
                 device.cooldown_start = None
-                self._availability_storage.record_online(entity_id, elapsed, now)
+                storage = self._availability_storage
+                online_s = elapsed
+                if not storage.buckets.get(entity_id):
+                    # ponytail: first bucket ever has a fixed 300 s total, so the
+                    # unobserved lead-in of the slot would read as offline (a
+                    # healthy new entity at ~10% for 5 min). Credit it with this
+                    # first observed (online) state; survives the compact format.
+                    slot = storage._get_interval_start(now)
+                    online_s += (now - slot).total_seconds()
+                storage.record_online(entity_id, online_s, now)
 
             # Record offline time (offline seconds are implicitly tracked
             # as total_seconds - online_seconds in the bucket).

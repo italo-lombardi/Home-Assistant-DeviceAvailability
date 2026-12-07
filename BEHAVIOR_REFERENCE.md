@@ -528,6 +528,9 @@ Source of truth: `custom_components/entity_availability/storage.py`
 by 5-minute buckets of online seconds. Selectable windows: `today`, `24h`, `3d`,
 `5d`, `7d` (default selection `today` + `7d`). Each selected window creates one
 `sensor.*_availability_<window>`; selecting none creates no availability sensor.
+A newly monitored entity's first bucket credits the part of its 5-minute slot
+before monitoring began with the entity's first observed state, so a healthy new
+entity reads 100 % from the start rather than ~10 % for its first five minutes.
 
 **`today` is a calendar day, not a rolling 24 h.** `today` is read from **local
 midnight** (HA's configured timezone, via `dt_util.start_of_local_day`, converted

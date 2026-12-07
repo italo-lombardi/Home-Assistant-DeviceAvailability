@@ -14,6 +14,7 @@ All notable changes to this project will be documented in this file.
 - **An offline entity no longer also goes stale.** With staleness on, an entity that stayed unavailable longer than the stale threshold fired a `stale` event on top of `offline` (and a `stale_recovered` when it came back), and was counted in the `stale` event payload and the combined group's stale counts while the per-group stale sensors showed 0. Stale now applies only to reachable entities, as documented.
 - **`stale_recovered` now reports when the data went stale.** Its `stale_since` carried the time of the fresh update that ended the stale period, so "stale for X min" notifications showed about 0. It now matches the `stale` event's `stale_since`, as documented.
 - **Signal sensors flapping between poor and unavailable no longer spam events.** Each reading after an unavailable/unknown gap committed instantly, skipping the 60 s debounce, so a marginal link fired `poor_signal`/`signal_ok` pairs every few seconds. A poor reading after a gap now has to hold for the full 60 s like any other move into poor.
+- **A newly monitored entity no longer starts at ~10 % availability.** Its first 5-minute slot counted the part before monitoring began as offline, so a healthy new entity (new group, new member, or newly labelled) read 10–12 % for its first five minutes. That lead-in is now credited with the entity's first observed state.
 
 ## [0.8.2] - 2026-12-06
 

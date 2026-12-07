@@ -1524,6 +1524,11 @@ async def test_elapsed_capped_after_long_gap(
         coord = EntityAvailabilityCoordinator(hass, mock_config_entry)
         # Simulate 10-minute gap (e.g. after HA restart or sleep)
         coord._last_update = datetime.now(timezone.utc) - timedelta(minutes=10)
+        # Existing history: the first-bucket lead-in credit (A17) must not apply.
+        for eid in coord.entry.data[CONF_ENTITIES]:
+            coord._availability_storage.get_or_create_bucket(
+                eid, datetime.now(timezone.utc)
+            )
 
         recorded_seconds = []
         original = coord._availability_storage.record_online
