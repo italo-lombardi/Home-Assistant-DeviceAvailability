@@ -423,3 +423,57 @@ async def test_combined_summary_exposes_entry_id(mock_hass) -> None:
     to each member). MUTATION: drop the entry_id attr -> red."""
     await _setup(mock_hass)
     assert mock_hass.states.get(SUMMARY).attributes["entry_id"] == "cc"
+
+
+def test_any_offline_attrs_collapse_like_offline_count(mock_hass) -> None:
+    """A collapse-active member with 2 offline entities on one device = 1 row."""
+    from unittest.mock import MagicMock, patch
+
+    from custom_components.entity_availability.combined_binary_sensor import (
+        CombinedGroupAnyOfflineBinarySensor,
+    )
+    from custom_components.entity_availability.combined_sensor import (
+        CombinedOfflineCountSensor,
+    )
+    from custom_components.entity_availability.models import DeviceState
+    from tests.test_combined_sensor import (
+        TestCombinedRecentlyCollapse,
+        _make_combined_entry,
+    )
+
+    h = TestCombinedRecentlyCollapse()
+    eids = ["binary_sensor.ca", "binary_sensor.cb"]
+    entry_a = h._collapse_entry("c_entry_a", "Group A", eids)
+    coord_a = h._coord(
+        mock_hass,
+        entry_a,
+        {e: DeviceState(entity_id=e, is_offline=True) for e in eids},
+    )
+    mock_hass.data[DOMAIN] = {"c_entry_a": coord_a}
+    combined = _make_combined_entry("c_combined", "Combined", ["c_entry_a"])
+    ent = MagicMock(device_id="shared_dev")
+    dev = MagicMock(name_by_user=None)
+    dev.name = "D"
+    cnt = CombinedOfflineCountSensor(
+        mock_hass, combined, "Combined", "combined", ["c_entry_a"]
+    )
+    b = CombinedGroupAnyOfflineBinarySensor(
+        mock_hass, combined, "Combined", "combined", ["c_entry_a"]
+    )
+    with (
+        patch(
+            "custom_components.entity_availability.helpers.er.async_get",
+            return_value=MagicMock(async_get=MagicMock(return_value=ent)),
+        ),
+        patch(
+            "custom_components.entity_availability.helpers.dr.async_get",
+            return_value=MagicMock(async_get=MagicMock(return_value=dev)),
+        ),
+    ):
+        n = cnt.native_value
+        attrs = b.extra_state_attributes
+        cnt_entities = cnt.extra_state_attributes["entities"]
+        assert b.is_on
+    assert n == 1
+    assert attrs["offline_count"] == n
+    assert attrs["offline_entities"] == cnt_entities
