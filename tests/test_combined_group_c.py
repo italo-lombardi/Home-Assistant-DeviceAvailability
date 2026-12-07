@@ -165,3 +165,40 @@ async def test_services_target_combined_group_members(hass) -> None:
         DOMAIN, "reset_statistics", {"group": "cmb"}, blocking=True
     )
     assert c1.device_states["switch.a"].offline_event_count == 0
+
+
+async def test_services_target_combined_group_by_name(hass) -> None:
+    """R1: a combined group's name/slug (what YAML users type) resolves to its
+    members; a regular group of the same name still wins.
+
+    MUTATION: resolve combined only by entry id -> 'not found', red.
+    """
+    hass.states.async_set("switch.a", "on")
+    hass.states.async_set("switch.b", "on")
+    entries = (
+        _group("g1", "Alpha", ["switch.a"]),
+        _group("g2", "Beta", ["switch.b"]),
+        _combined("cmb", "My Combo", ["g1", "g2"]),
+    )
+    for e in entries:
+        e.add_to_hass(hass)
+    assert await hass.config_entries.async_setup("g1")
+    await hass.async_block_till_done()
+    c1, c2 = hass.data[DOMAIN]["g1"], hass.data[DOMAIN]["g2"]
+
+    await hass.services.async_call(
+        DOMAIN, "suppress_indefinitely", {"group": "My Combo"}, blocking=True
+    )
+    assert c1._suppressed == {"switch.a": None} and c2._suppressed == {"switch.b": None}
+    await hass.services.async_call(
+        DOMAIN,
+        "unsuppress",
+        {"entity_id": "switch.a", "group": "my_combo"},
+        blocking=True,
+    )
+    assert not c1._suppressed and c2._suppressed == {"switch.b": None}
+    # A regular group name wins over the combined lookup.
+    await hass.services.async_call(
+        DOMAIN, "suppress_indefinitely", {"group": "Alpha"}, blocking=True
+    )
+    assert c1._suppressed == {"switch.a": None}

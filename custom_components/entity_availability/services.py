@@ -13,6 +13,7 @@ from homeassistant.helpers import config_validation as cv
 from .const import (
     CONF_COMBINED_GROUPS,
     CONF_ENTRY_TYPE,
+    CONF_GROUP_NAME,
     DOMAIN,
     ENTRY_TYPE_COMBINED,
     SERVICE_RESET_STATISTICS,
@@ -71,15 +72,24 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         return re.sub(r"\s+", "_", name.lower())
 
     def _combined_members(group: str) -> list[str]:
-        """Member entry ids when `group` is a combined entry's id, else []."""
+        """Member entry ids when `group` is a combined entry's id, name or slug."""
         entry = hass.config_entries.async_get_entry(group)
-        if (
-            entry is None
-            or entry.domain != DOMAIN
-            or entry.data.get(CONF_ENTRY_TYPE) != ENTRY_TYPE_COMBINED
-        ):
-            return []
-        return list(entry.data.get(CONF_COMBINED_GROUPS, []))
+        candidates = (
+            [entry]
+            if entry is not None
+            else [
+                e
+                for e in hass.config_entries.async_entries(DOMAIN)
+                if _slug(e.data.get(CONF_GROUP_NAME, "")) == _slug(group)
+            ]
+        )
+        for e in candidates:
+            if (
+                e.domain == DOMAIN
+                and e.data.get(CONF_ENTRY_TYPE) == ENTRY_TYPE_COMBINED
+            ):
+                return list(e.data.get(CONF_COMBINED_GROUPS, []))
+        return []
 
     def _matches_group(coordinator: EntityAvailabilityCoordinator, group: str) -> bool:
         coord_slug = _slug(coordinator.group_name)
@@ -92,18 +102,27 @@ async def async_setup_services(hass: HomeAssistant) -> None:
     def _find_coordinators(group: str) -> list[EntityAvailabilityCoordinator]:
         """Coordinators a `group` target resolves to.
 
-        A combined group's entry id (what the UI picker passes) resolves to every
-        loaded member group. Otherwise the FIRST coordinator matching by entry
-        id, name, or slug (two groups sharing a slug: the first one wins).
+        A regular group matched by entry id, name or slug wins (two sharing a
+        slug: the first one). Otherwise a combined group's entry id (what the UI
+        picker passes), name or slug resolves to every loaded member group.
         """
         coords = [
             c
             for c in hass.data.get(DOMAIN, {}).values()
             if isinstance(c, EntityAvailabilityCoordinator)
         ]
-        if members := _combined_members(group):
-            return [c for c in coords if c.entry.entry_id in members]
-        return next(([c] for c in coords if _matches_group(c, group)), [])
+        direct = next(
+            (
+                c
+                for c in coords
+                if c.entry.entry_id == group or _slug(c.group_name) == _slug(group)
+            ),
+            None,
+        )
+        if direct is not None:
+            return [direct]
+        members = _combined_members(group)
+        return [c for c in coords if c.entry.entry_id in members]
 
     async def handle_suppress(call: ServiceCall) -> None:
         """Handle suppress service call."""
