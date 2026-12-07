@@ -4719,3 +4719,109 @@ class TestApplyNeOverride:
             f"gate must NOT elect an owner for an override-demoted NE entity, "
             f"got {owner_entry_ids} (non-empty = spurious count==0 relay)"
         )
+
+
+# --- A12: relay gate per shared-entity edge --------------------------------
+
+
+async def _relay_pair(mock_hass, combined_entry, coordinators):
+    h = TestCombinedGroupSensor()
+    sensor = h._setup_relay_sensor(mock_hass, combined_entry, coordinators)
+    await sensor.async_added_to_hass()
+    # b1 shared by both members; nothing else offline.
+    coordinators[0]._device_states["binary_sensor.b1"] = DeviceState(
+        entity_id="binary_sensor.b1"
+    )
+    coordinators[0]._device_states["binary_sensor.a2"].is_offline = False
+    off = async_capture_events(mock_hass, "entity_availability_offline")
+    rec = async_capture_events(mock_hass, "entity_availability_recovered")
+
+    def fire(event, entry_id):
+        h._fire_group_event(mock_hass, event, entry_id, "binary_sensor.b1")
+
+    def relayed(events):
+        return [e for e in events if e.data["entry_id"] == combined_entry.entry_id]
+
+    return sensor, fire, off, rec, relayed
+
+
+async def test_relay_when_only_higher_id_owner_transitions(
+    mock_hass, combined_entry, coordinators
+) -> None:
+    """A12: the lower-id member has not confirmed the outage (longer cooldown,
+    grace, other thresholds); the member that did fire is relayed, and so is its
+    recovery. MUTATION: restore the min-entry_id-only gate -> red (0, 0)."""
+    _, fire, off, rec, relayed = await _relay_pair(
+        mock_hass, combined_entry, coordinators
+    )
+    b = coordinators[1]._device_states["binary_sensor.b1"]
+    b.is_offline = True
+    fire("entity_availability_offline", "entry_b")
+    await mock_hass.async_block_till_done()
+    b.is_offline = False
+    fire("entity_availability_recovered", "entry_b")
+    await mock_hass.async_block_till_done()
+    assert (len(relayed(off)), len(relayed(rec))) == (1, 1)
+
+
+async def test_relay_staggered_owners_fire_once_each_way(
+    mock_hass, combined_entry, coordinators
+) -> None:
+    """Both members confirm at different times: one offline relay; recovered only
+    once the LAST owner recovers. MUTATION: drop the open/other-bad checks -> red."""
+    _, fire, off, rec, relayed = await _relay_pair(
+        mock_hass, combined_entry, coordinators
+    )
+    a = coordinators[0]._device_states["binary_sensor.b1"]
+    b = coordinators[1]._device_states["binary_sensor.b1"]
+    b.is_offline = True
+    fire("entity_availability_offline", "entry_b")
+    a.is_offline = True
+    fire("entity_availability_offline", "entry_a")
+    await mock_hass.async_block_till_done()
+    assert len(relayed(off)) == 1
+    a.is_offline = False
+    fire("entity_availability_recovered", "entry_a")
+    await mock_hass.async_block_till_done()
+    assert relayed(rec) == []  # entry_b still offline
+    b.is_offline = False
+    fire("entity_availability_recovered", "entry_b")
+    await mock_hass.async_block_till_done()
+    assert len(relayed(rec)) == 1
+    # A duplicate recovery for an already-closed edge is not relayed again.
+    fire("entity_availability_recovered", "entry_a")
+    await mock_hass.async_block_till_done()
+    assert len(relayed(rec)) == 1
+
+
+async def test_relay_self_heals_edge_after_missed_recovery(
+    mock_hass, combined_entry, coordinators
+) -> None:
+    """A recovery the combined group never saw leaves the edge open; the next real
+    outage still relays because no other owner is bad."""
+    sensor, fire, off, _rec, relayed = await _relay_pair(
+        mock_hass, combined_entry, coordinators
+    )
+    sensor._relay_open.add(("binary_sensor.b1", "offline"))
+    coordinators[1]._device_states["binary_sensor.b1"].is_offline = True
+    fire("entity_availability_offline", "entry_b")
+    await mock_hass.async_block_till_done()
+    assert len(relayed(off)) == 1
+    await sensor.async_will_remove_from_hass()
+    assert not sensor._relay_open and not sensor._relay_seen
+
+
+async def test_relay_drops_event_from_ineligible_owner(
+    mock_hass, combined_entry, coordinators
+) -> None:
+    """A member where the entity is suppressed (or non-essential) never relays:
+    the combined counts exclude it, so its event would carry a stale count."""
+    _, fire, off, _rec, relayed = await _relay_pair(
+        mock_hass, combined_entry, coordinators
+    )
+    b = coordinators[1]._device_states["binary_sensor.b1"]
+    b.is_offline = True
+    b.is_suppressed = True
+    fire("entity_availability_offline", "entry_b")
+    await mock_hass.async_block_till_done()
+    assert relayed(off) == []

@@ -63,6 +63,9 @@ MAX_STATE_LENGTH = 255
 # (the flipped entity is already excluded by set membership on the fresh
 # snapshot). The category drives which fleet {cat}_count / {cat}_entities fields
 # the relay restamps.
+_RELAY_RISING = frozenset(
+    {EVENT_OFFLINE, EVENT_LOW_BATTERY, EVENT_STALE, EVENT_POOR_SIGNAL}
+)
 _RELAY_EVENT_CATS = {
     EVENT_OFFLINE: "offline",
     EVENT_RECOVERED: "offline",
@@ -706,6 +709,9 @@ class CombinedGroupSensor(CombinedSensorBase):
         )
         self._attr_translation_key = "combined_summary"
         self._unsub_bus: list[Callable[[], None]] = []
+        # Relayed shared-entity edges: open = relayed bad, seen = ever relayed.
+        self._relay_open: set[tuple[str, str]] = set()
+        self._relay_seen: set[tuple[str, str]] = set()
         # Memo of the heavy aggregated attrs dict, keyed on the same per-tick key
         # as the shared device map (entry_ids + collapse generations).
         # _ea_dedup_attrs also forces a rebuild at each turn start — see
@@ -866,7 +872,23 @@ class CombinedGroupSensor(CombinedSensorBase):
         for unsub in self._unsub_bus:
             unsub()
         self._unsub_bus.clear()
+        self._relay_open.clear()
+        self._relay_seen.clear()
         await super().async_will_remove_from_hass()
+
+    def _relay_other_bad(
+        self, entity_id: str, cat: str, owner_ids: list[str], src_entry_id: str
+    ) -> bool:
+        """True if an eligible owner OTHER than the source still has `cat` set."""
+        predicate = self._RELAY_PREDICATES[cat]
+        for coord in self._active_coordinators():
+            eid = coord.entry.entry_id
+            if eid == src_entry_id or eid not in owner_ids:
+                continue
+            d = coord.device_states.get(entity_id)
+            if d is not None and predicate(d):
+                return True
+        return False
 
     def _make_relay_listener(self, event_name: str, cat: str) -> Callable[[Any], None]:
         """Return a bus listener that re-fires `event_name` under this combined entry."""
@@ -892,16 +914,34 @@ class CombinedGroupSensor(CombinedSensorBase):
             count, entities, source_groups, owner_entry_ids = (
                 self._relay_fleet_snapshot(entity_id, cat)
             )
-            # Single-fire gate: an entity shared across N member groups makes all N
-            # coordinators fire their own child event for it; without this, the relay
-            # would re-fire the combined event N times for one transition. Relay only
-            # from the first active owner (min entry_id) so exactly one combined event
-            # fires. owner_entry_ids is over CURRENTLY-ACTIVE owners, so if the primary
-            # owner's coordinator is unloaded a surviving sibling becomes first and X
-            # still relays. Empty (entity gone from all device_states mid-sweep) → the
-            # src owner is no longer first → drop; the fleet snapshot already excludes it.
-            if not owner_entry_ids or src_entry_id != owner_entry_ids[0]:
+            # Single-fire gate per (entity, category) edge. An entity shared across
+            # N member groups makes each coordinator fire its own child event, at its
+            # own time (cooldowns, grace and thresholds are per group). Only eligible
+            # owners (essential, unsuppressed — the count predicate) may relay.
+            #   rising: the FIRST owner to fire relays and opens the edge; siblings
+            #     firing later are dropped — unless no other owner is still bad
+            #     (the previous recovery was missed: self-heal a stuck edge).
+            #   falling: relays once no other owner is still bad, closing the edge;
+            #     a second falling for an already-closed edge is dropped.
+            # (Replaces "min entry_id only", which dropped every event when the
+            # lowest-id owner had not transitioned itself.)
+            if src_entry_id not in owner_entry_ids:
                 return
+            key = (entity_id, cat)
+            other_bad = self._relay_other_bad(
+                entity_id, cat, owner_entry_ids, src_entry_id
+            )
+            if event_name in _RELAY_RISING:
+                if key in self._relay_open and other_bad:
+                    return
+                self._relay_open.add(key)
+            else:
+                if other_bad or (
+                    key in self._relay_seen and key not in self._relay_open
+                ):
+                    return
+                self._relay_open.discard(key)
+            self._relay_seen.add(key)
             # Passthrough every per-entity field from the child payload, then
             # override identity (group/entry_id → this combined entry) and the
             # fleet-aggregate fields (child carried its own scoped count).

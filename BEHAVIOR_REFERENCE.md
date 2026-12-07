@@ -464,6 +464,12 @@ on a combined group; only the `entry_id` it matches on differs.
     not low_battery (no double-count; EC5/EC8). So on a `low_battery` event the
     relayed `low_battery_count` can exceed the `combined_summary.low_battery`
     attribute by the number of entities that are both low and offline.
+- **A shared entity relays once per edge.** When an entity is in several member
+  groups, each member fires its own event, at its own time (cooldown, startup
+  grace and thresholds are per group). The combined group relays the **first**
+  member's going-bad event and drops the others; it relays the recovery once the
+  **last** member that still had the entity bad recovers. Only members that
+  monitor the entity as essential and unsuppressed count.
 - The payload `entity_id` is the **collapse representative's bare entity_id**
   string (never the internal `row_key`). Collapse applies when the owning group
   has both *use device names* and *collapse devices* on.
