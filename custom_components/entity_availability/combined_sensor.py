@@ -1350,6 +1350,8 @@ class CombinedGroupSensor(CombinedSensorBase):
             "status": status,
             "status_color": status_color,
             "groups": groups,
+            # Card actions target this id; services expand it to every member.
+            "entry_id": self._entry.entry_id,
             "entities": raw_entities,
             "entities_collapsed": collapsed_entities,
             "row_entity_ids": {

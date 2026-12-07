@@ -416,3 +416,10 @@ def test_any_offline_attrs_dedup_shared_entity(mock_hass) -> None:
     ).native_value
     assert attrs == {"offline_entities": ["sensor.x"], "offline_count": 1}
     assert count == 1
+
+
+async def test_combined_summary_exposes_entry_id(mock_hass) -> None:
+    """A15: the card's actions target the combined entry id (services expand it
+    to each member). MUTATION: drop the entry_id attr -> red."""
+    await _setup(mock_hass)
+    assert mock_hass.states.get(SUMMARY).attributes["entry_id"] == "cc"

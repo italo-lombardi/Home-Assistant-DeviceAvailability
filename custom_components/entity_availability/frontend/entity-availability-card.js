@@ -1435,54 +1435,32 @@ class EntityAvailabilityCardBase extends LitElement {
     `;
   }
 
-  async _handleToggleSuppress(e, entityId, isSuppressed) {
+  // entityIds: a collapsed row's members (or one id). Combined cards target the
+  // combined entry id; the service applies it to every member group.
+  async _handleToggleSuppress(e, entityIds, isSuppressed) {
     e.stopPropagation();
     const group = this._resolveGroupId();
-    if (isSuppressed) {
-      await this.hass.callService("entity_availability", "unsuppress", { entity_id: entityId, ...(group ? { group } : {}) });
-    } else {
-      await this.hass.callService("entity_availability", "suppress_indefinitely", { entity_id: entityId, ...(group ? { group } : {}) });
+    const service = isSuppressed ? "unsuppress" : "suppress_indefinitely";
+    for (const entityId of entityIds) {
+      await this.hass.callService("entity_availability", service, { entity_id: entityId, ...(group ? { group } : {}) });
     }
   }
 
-  // Build entity_id → entry_id map from the combined groups dict.
-  // Single card: returns {_default: entryId} — all entities use the same group.
-  _buildEntityGroupMap() {
-    const isCombined = this._isCombinedGroup();
-    if (!isCombined) {
-      return { _default: this._resolveGroupId() };
+  // Expand ids to every member of their collapsed device row. Lists name the
+  // first matching member, row_members is keyed by the representative, so
+  // index by member, not by key.
+  _expandRows(entityIds) {
+    const rowMembers = this._getGroupSummary()?.attributes?.row_members || {};
+    const rowOf = {};
+    for (const members of Object.values(rowMembers)) {
+      if (members?.length > 1) for (const m of members) rowOf[m] = members;
     }
-    const summary = this._getGroupSummary();
-    const groups = summary?.attributes?.groups || {};
-    const rowMembers = summary?.attributes?.row_members || {};
-    const map = {};
-    for (const [entryId, g] of Object.entries(groups)) {
-      for (const list of ["offline_entities", "offline_entities_non_essential",
-          "stale_entities", "stale_entities_non_essential",
-          "poor_signal_entities", "poor_signal_entities_non_essential",
-          "low_battery_entities", "low_battery_entities_non_essential"]) {
-        for (const eid of (g[list] || [])) {
-          if (!(eid in map)) map[eid] = entryId;
-          // Also map all members of a collapsed row to the same group
-          for (const member of (rowMembers[eid] || [])) {
-            if (!(member in map)) map[member] = entryId;
-          }
-        }
-      }
-    }
-    return map;
+    return [...new Set(entityIds.flatMap((eid) => rowOf[eid] || [eid]))];
   }
 
-  async _suppressEntities(entityIds, groupMap) {
-    const summary = this._getGroupSummary();
-    const rowMembers = summary?.attributes?.row_members || {};
-    // Expand collapsed rows: if a representative has members, suppress all of them
-    // so the whole device row clears, not just the representative.
-    const expanded = [...new Set(
-      entityIds.flatMap(eid => rowMembers[eid]?.length > 1 ? rowMembers[eid] : [eid])
-    )];
-    for (const entityId of expanded) {
-      const group = groupMap._default ?? groupMap[entityId] ?? null;
+  async _suppressEntities(entityIds) {
+    const group = this._resolveGroupId();
+    for (const entityId of this._expandRows(entityIds)) {
       await this.hass.callService("entity_availability", "suppress", {
         entity_id: entityId,
         ...(group ? { group } : {}),
@@ -1493,7 +1471,6 @@ class EntityAvailabilityCardBase extends LitElement {
 
   async _handleSuppressAll(e) {
     e.stopPropagation();
-    const groupMap = this._buildEntityGroupMap();
     const summary = this._getGroupSummary();
     const attrs = summary?.attributes || {};
     const includeNE = this._config.show_non_essential_stats === true;
@@ -1507,12 +1484,11 @@ class EntityAvailabilityCardBase extends LitElement {
       ...(includeNE ? (attrs.poor_signal_entities_non_essential || []) : []),
       ...(includeNE ? (attrs.low_battery_entities_non_essential || []) : []),
     ];
-    await this._suppressEntities([...new Set(ids)], groupMap);
+    await this._suppressEntities([...new Set(ids)]);
   }
 
   async _handleSuppressOffline(e) {
     e.stopPropagation();
-    const groupMap = this._buildEntityGroupMap();
     const summary = this._getGroupSummary();
     const attrs = summary?.attributes || {};
     const includeNE = this._config.show_non_essential_stats === true;
@@ -1520,16 +1496,14 @@ class EntityAvailabilityCardBase extends LitElement {
       ...(attrs.offline_entities || []),
       ...(includeNE ? (attrs.offline_entities_non_essential || []) : []),
     ];
-    await this._suppressEntities([...new Set(ids)], groupMap);
+    await this._suppressEntities([...new Set(ids)]);
   }
 
   async _handleUnsuppressAll(e) {
     e.stopPropagation();
-    const isCombined = this._isCombinedGroup();
-    const group = isCombined ? null : this._resolveGroupId();
-    const summary = this._getGroupSummary();
-    const attrs = summary?.attributes || {};
-    const ids = attrs.entities || [];
+    // Scoped to this card's group (a combined id covers its members only).
+    const group = this._resolveGroupId();
+    const ids = this._getGroupSummary()?.attributes?.entities || [];
     for (const entityId of ids) {
       await this.hass.callService("entity_availability", "unsuppress", {
         entity_id: entityId,
@@ -1971,7 +1945,7 @@ class EntityAvailabilityCard extends EntityAvailabilityCardBase {
                 ${this._config.show_suppress_toggle ? html`
                 <button class="entity-suppress-btn ${item.isSuppressed ? "suppressed" : ""}"
                   title="${item.isSuppressed ? "Unsuppress" : "Suppress indefinitely"}"
-                  @click=${(e) => this._handleToggleSuppress(e, item.entityId, item.isSuppressed)}>
+                  @click=${(e) => this._handleToggleSuppress(e, item.members || [item.entityId], item.isSuppressed)}>
                   <ha-icon icon="${item.isSuppressed ? "mdi:bell-off" : "mdi:bell-off-outline"}" style="--mdc-icon-size:16px"></ha-icon>
                 </button>` : nothing}
               </div>
@@ -2826,7 +2800,7 @@ class EntityAvailabilityReliabilityCard extends EntityAvailabilityCardBase {
       ${this._config.show_mtbf ? html`<td class="rel-num">${_REL_FMT.hours(r.mtbf_hours)}</td>` : nothing}
       ${this._config.show_mttr ? html`<td class="rel-num">${_REL_FMT.minutes(r.mttr_minutes)}</td>` : nothing}
       ${this._config.show_suppress_toggle
-        ? html`<td class="rel-bell"><button class="entity-suppress-btn ${isSuppressed ? "suppressed" : ""}" title="${isSuppressed ? "Unsuppress" : "Suppress indefinitely"}" @click=${(e) => this._handleToggleSuppress(e, eid, isSuppressed)}><ha-icon icon="${isSuppressed ? "mdi:bell-off" : "mdi:bell-off-outline"}" style="--mdc-icon-size:16px"></ha-icon></button></td>`
+        ? html`<td class="rel-bell"><button class="entity-suppress-btn ${isSuppressed ? "suppressed" : ""}" title="${isSuppressed ? "Unsuppress" : "Suppress indefinitely"}" @click=${(e) => this._handleToggleSuppress(e, [eid], isSuppressed)}><ha-icon icon="${isSuppressed ? "mdi:bell-off" : "mdi:bell-off-outline"}" style="--mdc-icon-size:16px"></ha-icon></button></td>`
         : nothing}
     </tr>${detail === "inline" && item
       ? html`<tr class="rel-detail-row"><td colspan=${colCount}>${this._renderDetailInline(item, suppressedUntilMap)}</td></tr>`
