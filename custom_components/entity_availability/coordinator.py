@@ -2303,14 +2303,18 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
         clear in moments. Measuring elapsed time is immune to push rate — a 30s-polled
         sensor and a push-every-2s sensor both need the same real duration.
 
-        good<->ok moves and the None seed commit instantly (good/ok feeds no recorded
-        count). Debounce stacks AFTER hysteresis: while a cross is held,
-        device.signal_quality stays at prev, so the next refresh's hysteresis still
-        applies — both mechanisms resist leaving 'poor'.
+        good<->ok moves and the very first reading commit instantly (good/ok feeds
+        no recorded count). A reading after a None gap seeds instantly too, unless
+        it is poor: that re-entry is a non-poor->poor crossing held at None, so a
+        poor/unavailable flap cannot bypass the debounce. Debounce stacks AFTER
+        hysteresis: while a cross is held, device.signal_quality stays at prev, so
+        the next refresh's hysteresis still applies — both mechanisms resist
+        leaving 'poor'.
         """
         prev = device.signal_quality
-        # Seed: first classify after None commits instantly, no pending.
-        if prev is None:
+        first = not device.signal_seen
+        device.signal_seen = True
+        if prev is None and (first or candidate != "poor"):
             device.signal_pending_poor = None
             device.signal_pending_since = None
             return candidate

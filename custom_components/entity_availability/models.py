@@ -40,6 +40,9 @@ class DeviceState:
     signal_source: str | None = None
     # transition tracker for EVENT_POOR_SIGNAL / EVENT_SIGNAL_OK
     prev_signal_poor: bool = False
+    # True once any signal reading has been classified (transient). Only the very
+    # first reading seeds instantly; a post-gap re-entry into poor is debounced.
+    signal_seen: bool = False
     # Debounce state for the poor↔non-poor boundary (wall-clock). Transient like
     # signal_source — never persisted (storage serializes buckets only, never
     # DeviceState). signal_pending_poor = the candidate side of an in-flight

@@ -331,6 +331,11 @@ transient — storage serializes buckets only, never `DeviceState`). Mechanics:
   oscillation never accumulates the duration, so it never commits.
 - good↔ok moves are **not** a poor-boundary cross and commit instantly (no
   debounce), as before.
+- After a `None` gap the next reading seeds instantly if it is good/ok. A
+  **poor** reading after a gap is a non-poor→poor crossing: it is held (quality
+  stays `None`) for the full window, so a sensor flapping between poor and
+  unavailable cannot spam `poor_signal`/`signal_ok`. Only a device's very first
+  reading (e.g. after startup) commits poor instantly.
 
 The gate sits at the single commit point, so **display tier, the poor recorded
 count, and both edge events all move off the same `signal_quality`** — they
