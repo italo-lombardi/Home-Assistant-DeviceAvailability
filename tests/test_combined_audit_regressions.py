@@ -381,3 +381,38 @@ async def test_combined_ok_signal_entities_order_is_stable(mock_hass) -> None:
     await hass.async_block_till_done()
     ok = hass.states.get(SUMMARY).attributes["ok_signal_entities"]
     assert ok == sorted(ok) and len(ok) == 2, ok
+
+
+def test_any_offline_attrs_dedup_shared_entity(mock_hass) -> None:
+    """A29: an entity offline in two member groups is listed/counted once,
+    matching the combined offline_count sensor.
+
+    MUTATION: drop the dict.fromkeys dedup in the binary attrs -> red.
+    """
+    from custom_components.entity_availability.combined_binary_sensor import (
+        CombinedGroupAnyOfflineBinarySensor,
+    )
+    from custom_components.entity_availability.combined_sensor import (
+        CombinedOfflineCountSensor,
+    )
+    from custom_components.entity_availability.models import DeviceState
+    from tests.test_combined_device_map_hoist import _coord
+
+    ga, gb = _group("ga", "A", ["sensor.x"]), _group("gb", "B", ["sensor.x"])
+    mock_hass.data[DOMAIN] = {
+        "ga": _coord(
+            mock_hass, ga, {"sensor.x": DeviceState("sensor.x", is_offline=True)}
+        ),
+        "gb": _coord(
+            mock_hass, gb, {"sensor.x": DeviceState("sensor.x", is_offline=True)}
+        ),
+    }
+    ce = _combined("cc", "C", ["ga", "gb"])
+    attrs = CombinedGroupAnyOfflineBinarySensor(
+        mock_hass, ce, "C", "c", ["ga", "gb"]
+    ).extra_state_attributes
+    count = CombinedOfflineCountSensor(
+        mock_hass, ce, "C", "c", ["ga", "gb"]
+    ).native_value
+    assert attrs == {"offline_entities": ["sensor.x"], "offline_count": 1}
+    assert count == 1

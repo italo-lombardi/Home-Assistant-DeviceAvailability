@@ -4230,7 +4230,7 @@ class TestCombinedRecentlyCollapse:
             mock_dt.now.return_value = _NOW
             attrs = sensor.extra_state_attributes
 
-        assert attrs["count"] == 2
+        assert attrs["count"] == 1  # A30: counted by entity_id, like offline_count
         assert attrs["entities"] == ["binary_sensor.shared", "binary_sensor.shared"]
 
     def test_shared_entity_both_collapse_off_one_row(self, mock_hass):

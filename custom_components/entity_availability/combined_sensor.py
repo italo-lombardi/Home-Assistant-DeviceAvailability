@@ -1188,7 +1188,7 @@ class CombinedGroupSensor(CombinedSensorBase):
         # attr list (deduped) disagree for the same bucket. The 2-row split is
         # still correct for DISPLAY (each row carries its own signal reading);
         # only the headline COUNT collapses.
-        total = len(_eids(list(merged_states)))
+        total = len(_eids(collapsed_entities))  # rows, like every other count
         offline = len(_eids(offline_entities))
         low_battery = len(_eids(low_battery_entities))
         non_essential_entities = _m(
@@ -1631,7 +1631,9 @@ class CombinedRecentlyOfflineSensor(CombinedSensorBase):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         pairs = self._matching_devices()
-        return {"entities": [d.entity_id for _, d in pairs], "count": len(pairs)}
+        eids = [d.entity_id for _, d in pairs]
+        # One row per interpretation, but count by entity_id like offline_count.
+        return {"entities": eids, "count": len(set(eids))}
 
 
 class CombinedRecentlyRecoveredSensor(CombinedSensorBase):
@@ -1674,7 +1676,9 @@ class CombinedRecentlyRecoveredSensor(CombinedSensorBase):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         pairs = self._matching_devices()
-        return {"entities": [d.entity_id for _, d in pairs], "count": len(pairs)}
+        eids = [d.entity_id for _, d in pairs]
+        # One row per interpretation, but count by entity_id like offline_count.
+        return {"entities": eids, "count": len(set(eids))}
 
 
 class CombinedAffectedAreasCountSensor(CombinedSensorBase):

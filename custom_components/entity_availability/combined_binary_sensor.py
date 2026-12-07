@@ -120,18 +120,21 @@ class CombinedGroupAnyOfflineBinarySensor(
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return offline entity details across all groups."""
-        offline_entities = [
-            d.entity_id
-            for coord in self._active_coordinators()
-            for d_raw in coord.device_states.values()
-            for d in (
-                _apply_ne_override(
-                    d_raw,
-                    self._ne_overrides.get(coord.entry.entry_id, NE_OVERRIDE_KEEP),
-                ),
+        # Dedup by entity_id: a shared entity counts once, like the count sensors.
+        offline_entities = list(
+            dict.fromkeys(
+                d.entity_id
+                for coord in self._active_coordinators()
+                for d_raw in coord.device_states.values()
+                for d in (
+                    _apply_ne_override(
+                        d_raw,
+                        self._ne_overrides.get(coord.entry.entry_id, NE_OVERRIDE_KEEP),
+                    ),
+                )
+                if d.is_offline and not d.is_suppressed and not d.is_non_essential
             )
-            if d.is_offline and not d.is_suppressed and not d.is_non_essential
-        ]
+        )
         return {
             "offline_entities": offline_entities,
             "offline_count": len(offline_entities),
