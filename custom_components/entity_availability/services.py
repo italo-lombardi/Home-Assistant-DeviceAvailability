@@ -10,7 +10,13 @@ import voluptuous as vol
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.helpers import config_validation as cv
 
-from .const import DOMAIN, SERVICE_RESET_STATISTICS
+from .const import (
+    CONF_COMBINED_GROUPS,
+    CONF_ENTRY_TYPE,
+    DOMAIN,
+    ENTRY_TYPE_COMBINED,
+    SERVICE_RESET_STATISTICS,
+)
 from .coordinator import EntityAvailabilityCoordinator
 
 _LOGGER = logging.getLogger(__name__)
@@ -64,22 +70,40 @@ async def async_setup_services(hass: HomeAssistant) -> None:
     def _slug(name: str) -> str:
         return re.sub(r"\s+", "_", name.lower())
 
+    def _combined_members(group: str) -> list[str]:
+        """Member entry ids when `group` is a combined entry's id, else []."""
+        entry = hass.config_entries.async_get_entry(group)
+        if (
+            entry is None
+            or entry.domain != DOMAIN
+            or entry.data.get(CONF_ENTRY_TYPE) != ENTRY_TYPE_COMBINED
+        ):
+            return []
+        return list(entry.data.get(CONF_COMBINED_GROUPS, []))
+
     def _matches_group(coordinator: EntityAvailabilityCoordinator, group: str) -> bool:
         coord_slug = _slug(coordinator.group_name)
-        return coordinator.entry.entry_id == group or coord_slug == _slug(group)
+        return (
+            coordinator.entry.entry_id == group
+            or coord_slug == _slug(group)
+            or coordinator.entry.entry_id in _combined_members(group)
+        )
 
-    def _find_coordinator(group: str):
-        """Find coordinator by group name, slug, or config entry ID.
+    def _find_coordinators(group: str) -> list[EntityAvailabilityCoordinator]:
+        """Coordinators a `group` target resolves to.
 
-        Returns the FIRST matching coordinator. If two groups share the same
-        slug (unlikely but possible), the first one wins.
+        A combined group's entry id (what the UI picker passes) resolves to every
+        loaded member group. Otherwise the FIRST coordinator matching by entry
+        id, name, or slug (two groups sharing a slug: the first one wins).
         """
-        for coordinator in hass.data.get(DOMAIN, {}).values():
-            if not isinstance(coordinator, EntityAvailabilityCoordinator):
-                continue
-            if _matches_group(coordinator, group):
-                return coordinator
-        return None
+        coords = [
+            c
+            for c in hass.data.get(DOMAIN, {}).values()
+            if isinstance(c, EntityAvailabilityCoordinator)
+        ]
+        if members := _combined_members(group):
+            return [c for c in coords if c.entry.entry_id in members]
+        return next(([c] for c in coords if _matches_group(c, group)), [])
 
     async def handle_suppress(call: ServiceCall) -> None:
         """Handle suppress service call."""
@@ -94,8 +118,8 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 
         if group and not entity_id:
             # Suppress all entities in the named group
-            coordinator = _find_coordinator(group)
-            if coordinator:
+            coordinators = _find_coordinators(group)
+            for coordinator in coordinators:
                 for eid in coordinator.monitored_entities:
                     coordinator.suppress_entity(eid, until)
                 coordinator.async_set_updated_data(coordinator.data)
@@ -104,7 +128,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
                     coordinator.group_name,
                     until.isoformat(),
                 )
-            else:
+            if not coordinators:
                 _LOGGER.warning("Group '%s' not found", group)
             return
 
@@ -136,8 +160,8 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             return
 
         if group and not entity_id:
-            coordinator = _find_coordinator(group)
-            if coordinator:
+            coordinators = _find_coordinators(group)
+            for coordinator in coordinators:
                 for eid in coordinator.monitored_entities:
                     coordinator.suppress_entity(eid, until=None)
                 coordinator.async_set_updated_data(coordinator.data)
@@ -145,7 +169,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
                     "Suppressed all entities in group '%s' indefinitely",
                     coordinator.group_name,
                 )
-            else:
+            if not coordinators:
                 _LOGGER.warning("Group '%s' not found", group)
             return
 
@@ -178,15 +202,15 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 
         if group and not entity_id:
             # Unsuppress all entities in the named group
-            coordinator = _find_coordinator(group)
-            if coordinator:
+            coordinators = _find_coordinators(group)
+            for coordinator in coordinators:
                 for eid in coordinator.monitored_entities:
                     coordinator.unsuppress_entity(eid)
                 coordinator.async_set_updated_data(coordinator.data)
                 _LOGGER.info(
                     "Unsuppressed all entities in group '%s'", coordinator.group_name
                 )
-            else:
+            if not coordinators:
                 _LOGGER.warning("Group '%s' not found", group)
             return
 
@@ -219,14 +243,14 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 
         if group and not entity_id:
             # Reset every entity in the named group
-            coordinator = _find_coordinator(group)
-            if coordinator:
+            coordinators = _find_coordinators(group)
+            for coordinator in coordinators:
                 coordinator.reset_statistics(None)
                 _LOGGER.info(
                     "Reset statistics for all entities in group '%s'",
                     coordinator.group_name,
                 )
-            else:
+            if not coordinators:
                 _LOGGER.warning("Group '%s' not found", group)
             return
 

@@ -17,6 +17,7 @@ All notable changes to this project will be documented in this file.
 - **A newly monitored entity no longer starts at ~10 % availability.** Its first 5-minute slot counted the part before monitoring began as offline, so a healthy new entity (new group, new member, or newly labelled) read 10–12 % for its first five minutes. That lead-in is now credited with the entity's first observed state.
 - **Group Summary entity lists no longer freeze when counts stay flat.** When one entity went low-battery, stale or poor-signal as another cleared in the same refresh (count unchanged), or a display name changed, the summary's unrecorded lists kept the old entity until some count moved, so the card showed the wrong device. These changes now publish, as they already did for combined groups in 0.8.3.
 - **Combined counts agree with each other.** The combined `any_offline` binary sensor listed and counted an entity offline in two member groups twice; the combined `recently_offline`/`recently_recovered` `count` attribute counted an entity split into two rows (different member settings) twice; and the combined summary's `total_entities` counted hidden collapsed siblings. All three now match `offline_count` and the summary's own row counts.
+- **Actions now work on combined groups.** Picking a combined group in the action editor's Group dropdown (suppress, suppress indefinitely, unsuppress, reset statistics) logged "Group not found" and did nothing while reporting success. It now applies the action to every member group of the combined group.
 
 ## [0.8.2] - 2026-12-06
 

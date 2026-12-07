@@ -122,3 +122,46 @@ def test_recently_recovered_count_dedups_split_rows(mock_hass) -> None:
     attrs = _recently(mock_hass, recovered=True)
     assert attrs["entities"] == [SHARED, SHARED]
     assert attrs["count"] == 1
+
+
+async def test_services_target_combined_group_members(hass) -> None:
+    """A13: the UI group picker passes a combined entry id; every action applies
+    to each member group (it used to log 'not found' and silently do nothing).
+
+    MUTATION: drop the combined-member expansion in services -> red.
+    """
+    hass.states.async_set("switch.a", "on")
+    hass.states.async_set("switch.b", "on")
+    entries = (
+        _group("g1", "Alpha", ["switch.a"]),
+        _group("g2", "Beta", ["switch.b"]),
+        _combined("cmb", "Combo", ["g1", "g2"]),
+    )
+    for e in entries:
+        e.add_to_hass(hass)
+    assert await hass.config_entries.async_setup("g1")
+    await hass.async_block_till_done()
+    c1, c2 = hass.data[DOMAIN]["g1"], hass.data[DOMAIN]["g2"]
+
+    await hass.services.async_call(
+        DOMAIN, "suppress", {"group": "cmb", "duration": 5}, blocking=True
+    )
+    assert "switch.a" in c1._suppressed and "switch.b" in c2._suppressed
+    await hass.services.async_call(
+        DOMAIN, "unsuppress", {"group": "cmb"}, blocking=True
+    )
+    assert not c1._suppressed and not c2._suppressed
+    await hass.services.async_call(
+        DOMAIN, "suppress_indefinitely", {"group": "cmb"}, blocking=True
+    )
+    assert c1._suppressed == {"switch.a": None} and c2._suppressed == {"switch.b": None}
+    await hass.services.async_call(
+        DOMAIN, "unsuppress", {"entity_id": "switch.b", "group": "cmb"}, blocking=True
+    )
+    assert c1._suppressed == {"switch.a": None} and not c2._suppressed
+
+    c1.device_states["switch.a"].offline_event_count = 3
+    await hass.services.async_call(
+        DOMAIN, "reset_statistics", {"group": "cmb"}, blocking=True
+    )
+    assert c1.device_states["switch.a"].offline_event_count == 0
