@@ -336,8 +336,11 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
             pre = 0.0
             if device.cooldown_start and device.cooldown_start < device.suppressed_at:
                 start = device.cooldown_start
-                if device.monitored_since and device.monitored_since > start:
-                    start = device.monitored_since
+                # Never re-book before monitoring began or what an earlier
+                # suppress cycle of this same bad spell already fenced.
+                for floor in (device.monitored_since, device.reliability_booked_until):
+                    if floor and floor > start:
+                        start = floor
                 pre = max(0.0, (device.suppressed_at - start).total_seconds())
             device.reliability_booked_until = now - timedelta(seconds=pre)
             return
@@ -1705,7 +1708,9 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                     # ponytail: first bucket ever has a fixed 300 s total, so the
                     # unobserved lead-in of the slot would read as offline (a
                     # healthy new entity at ~10% for 5 min). Credit it with this
-                    # first observed (online) state; survives the compact format.
+                    # first observed (online) state. Sum, not max: each tick's elapsed
+                    # lands in the bucket holding its END, so the slot's missing
+                    # time is exactly the lead-in. Survives the compact format.
                     slot = storage._get_interval_start(now)
                     online_s += (now - slot).total_seconds()
                 storage.record_online(entity_id, online_s, now)

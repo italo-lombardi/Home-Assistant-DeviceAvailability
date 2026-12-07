@@ -637,7 +637,8 @@ of a **non-negative, in-window** downtime. The rules below all serve it:
   the same outage. An outage can never *open* while suppressed: a device that goes
   down while suppressed opens its outage once suppression ends, and only the part
   after suppression ended is booked, even though its "offline since" is the moment
-  it actually went down. The device's
+  it actually went down. Suppressing and unsuppressing it more than once before the
+  outage opens books each observed (unsuppressed) stretch once. The device's
   displayed "offline since" and the recovery event's `downtime_seconds` stay the full
   physical outage; only the reliability counter excludes the suppressed interval.
 - **Reset while down.** `reset_statistics` forgets the past (completed outages,

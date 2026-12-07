@@ -5207,6 +5207,53 @@ async def test_reliability_healthy_unsuppress_leaves_no_fence(
     assert device_a.reliability_booked_until is None
 
 
+async def test_reliability_second_suppress_in_same_bad_spell_not_rebooked(
+    mock_hass: HomeAssistant, mock_config_entry
+) -> None:
+    """A8/R4: two suppress cycles inside one long cooldown book only the
+    unsuppressed bad time — the 2nd cycle's pre-suppression part starts at the
+    1st cycle's fence, not at cooldown_start (which re-booked 10:10-10:20).
+
+    MUTATION: drop the reliability_booked_until floor -> 1500 s, red.
+    """
+    hass = mock_hass
+    eid = "binary_sensor.device_a"
+    t0 = datetime(2026, 12, 7, 10, 0, 0, tzinfo=timezone.utc)
+    hass.states.async_set(eid, STATE_ON)
+    with (
+        patch.object(
+            EntityAvailabilityCoordinator, "_async_save_storage", new_callable=AsyncMock
+        ),
+        freeze_time(t0) as ft,
+    ):
+        coord = EntityAvailabilityCoordinator(hass, mock_config_entry)
+        coord._startup_time = None
+        coord._cooldown = 1800
+        await coord._async_update_data()
+        d = coord.device_states[eid]
+        coord.suppress_entity(eid)  # S1 10:00
+        ft.move_to(t0 + timedelta(minutes=10))  # bad inside S1
+        hass.states.async_set(eid, STATE_UNAVAILABLE)
+        await coord._async_update_data()
+        ft.move_to(t0 + timedelta(minutes=20))
+        await coord._async_update_data()
+        coord.unsuppress_entity(eid)  # E1 10:20
+        ft.move_to(t0 + timedelta(minutes=21))
+        await coord._async_update_data()
+        ft.move_to(t0 + timedelta(minutes=25))
+        coord.suppress_entity(eid)  # S2 10:25
+        ft.move_to(t0 + timedelta(minutes=60))
+        coord.unsuppress_entity(eid)  # E2 11:00
+        ft.move_to(t0 + timedelta(minutes=61))
+        await coord._async_update_data()
+        assert d.is_offline
+        ft.move_to(t0 + timedelta(minutes=70))
+        hass.states.async_set(eid, STATE_ON)
+        await coord._async_update_data()
+    # observed unsuppressed bad: 10:20-10:25 + 11:00-11:10
+    assert d.total_offline_seconds == 900
+
+
 async def test_reliability_booked_until_survives_restart(
     mock_hass: HomeAssistant, mock_config_entry
 ) -> None:
