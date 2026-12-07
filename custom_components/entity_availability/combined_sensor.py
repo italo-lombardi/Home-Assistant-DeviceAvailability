@@ -696,11 +696,29 @@ class CombinedGroupSensor(CombinedSensorBase):
             for k in _DEDUP_TRANSITION_KEYS
             if (v := attrs.get(k)) is not None
         )
+        # Per-member `groups` breakdown (counts, id lists, names, flags only):
+        # a change in ONE member (e.g. a shared entity suppressed in one group,
+        # its merged row kept from the other) leaves every combined value flat.
+        groupssig = tuple(
+            sorted(
+                (
+                    gid,
+                    tuple(
+                        sorted(
+                            (k, tuple(v) if isinstance(v, list) else v)
+                            for k, v in g.items()
+                        )
+                    ),
+                )
+                for gid, g in (attrs.get("groups") or {}).items()
+            )
+        )
         return {
             **stored,
             "_ea_rowsig": rowsig,
             "_ea_groupsig": groupsig,
             "_ea_statesig": statesig,
+            "_ea_groupssig": groupssig,
         }
 
     def __init__(

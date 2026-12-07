@@ -44,6 +44,40 @@ async def _ticks(hass: HomeAssistant, freezer, n: int) -> None:
         await hass.async_block_till_done()
 
 
+async def test_combined_summary_republishes_per_group_only_change(
+    mock_hass, freezer
+) -> None:
+    """MUTATION: drop _ea_groupssig from the dedup compare -> red.
+
+    device_a is in both members with the same config, so it merges into one row
+    kept from GA. Suppressing it in GB only changes groups['gb']; every combined
+    value stays flat, and push-only sensors have no poll to catch up.
+    """
+    hass = mock_hass
+    hass.states.async_set("binary_sensor.device_a", "on")
+    _group("ga", "GA", ["binary_sensor.device_a"]).add_to_hass(hass)
+    _group(
+        "gb", "GB", ["binary_sensor.device_a", "binary_sensor.device_b"]
+    ).add_to_hass(hass)
+    _combined("cc", "CC", ["ga", "gb"]).add_to_hass(hass)
+    assert await hass.config_entries.async_setup("ga")
+    await hass.async_block_till_done()
+    await _ticks(hass, freezer, 3)
+
+    await hass.services.async_call(
+        DOMAIN,
+        "suppress_indefinitely",
+        {"entity_id": "binary_sensor.device_a", "group": "gb"},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    await _ticks(hass, freezer, 2)
+
+    published = hass.states.get(SUMMARY).attributes["groups"]
+    assert published["gb"]["suppressed"] == 1
+    assert published["ga"]["suppressed"] == 0
+
+
 async def test_combined_follows_reloaded_members(mock_hass, freezer) -> None:
     """MUTATION: stop dropping dead/swapped subs (or the unload signal) -> red."""
     hass = mock_hass

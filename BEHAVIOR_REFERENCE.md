@@ -460,7 +460,9 @@ reloads it with a new coordinator; the combined entities re-subscribe to it
 immediately (and release the old one), and show `unavailable` once **every**
 member group is unloaded. The summary's entity lists and display names
 republish on every transition or rename even when every count stays flat (one
-entity recovering as another goes offline). (Before 0.8.3 the combined `any_offline` binary sensor
+entity recovering as another goes offline), and so does the per-member
+`groups` breakdown when only one member changes (e.g. a shared entity
+suppressed in one member group). (Before 0.8.3 the combined `any_offline` binary sensor
 froze after its members were reloaded, and combined sensors were polled every
 30 s, which wrote a recorder row whenever an unrecorded attribute such as
 `signal_levels` moved.)
