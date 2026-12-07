@@ -249,9 +249,9 @@ For example, a group named "Security Devices" produces the slug `security_device
 | `sensor..._availability_7d` | Sensor | Group availability % over 7 days | Per-entity availability breakdown |
 | `sensor..._mtbf` | Sensor (Diagnostic, disabled by default) | Group mean MTBF in hours (mean time between failures) | `total_offline_events`, `per_device` (`mtbf_hours`, `offline_events`) |
 | `sensor..._mttr` | Sensor (Diagnostic, disabled by default) | Group mean MTTR in minutes (mean time to recovery / average outage length) | `total_offline_events`, `per_device` (`mttr_minutes`, `offline_events`) |
-| `binary_sensor..._any_offline` | Binary Sensor (Problem) | ON when at least one essential entity is offline | `offline_entities`, `offline_count` |
+| `binary_sensor..._any_offline` | Binary Sensor (Problem) | ON when at least one essential entity is offline | `offline_entities`, `offline_count` (one per device row when collapsed, same as `offline_count` sensor) |
 | `binary_sensor..._all_offline` | Binary Sensor (Problem) | ON when **every** monitored essential entity is offline (OFF on a partial outage; OFF when the group is empty) | `monitored_count`, `offline_count` |
-| `binary_sensor..._any_low_battery` | Binary Sensor (Battery) | ON when at least one essential entity has low battery | `low_battery_entities`, `low_battery_count` |
+| `binary_sensor..._any_low_battery` | Binary Sensor (Battery) | ON when at least one essential, **online** entity has low battery (an offline device counts as offline, not low — same as `low_battery_count`) | `low_battery_entities`, `low_battery_count` (one per device row when collapsed) |
 | `binary_sensor..._any_stale` | Binary Sensor (Problem) | ON when at least one essential entity is stale (stopped reporting) | `stale_entities`, `stale_count` |
 | `binary_sensor..._any_offline_non_essential` | Binary Sensor (Problem) | ON when at least one non-essential entity is offline and not suppressed | `offline_entities` (list), `offline_count` |
 | `binary_sensor..._all_offline_non_essential` | Binary Sensor (Problem) | ON when **every** monitored non-essential entity is offline (OFF on a partial outage; OFF when there are no non-essential entities) | `monitored_count`, `offline_count` |
