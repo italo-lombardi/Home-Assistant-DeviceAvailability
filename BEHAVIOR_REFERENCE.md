@@ -423,6 +423,14 @@ mapped *sensor*, not its value, decides identity.
 poor_signal) counts rows, so with collapse on, one physical device with a low
 battery is **one** low_battery — not one per entity on it.
 
+**Lists stay current even when counts don't move.** The Group Summary's entity
+lists (`offline_entities`, `low_battery_entities`, `stale_entities`,
+`poor_signal_entities`, …), display names and row map are unrecorded, but any
+change to them still publishes a new state — e.g. one device's battery recovering
+as another's drops in the same refresh keeps `low_battery` at 1 but moves the
+list. Drifting readings (`battery_levels`, `signal_levels`, `last_seen`) do not
+trigger a write on their own.
+
 ---
 
 ## 9. Combined groups

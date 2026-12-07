@@ -32,7 +32,7 @@ from .const import (
 )
 from .coordinator import EntityAvailabilityCoordinator
 from .helpers import render_name_list, resolve_area_name, resolve_display_name
-from .write_dedup import DedupCoordinatorSensor
+from .write_dedup import DedupCoordinatorSensor, transition_sig
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -1101,9 +1101,9 @@ class GroupSummarySensor(DedupCoordinatorSensor):
         fold a compact, NON-volatile signature back in: per-entity ``offline_events``
         only (event-driven, monotonic). mtbf_hours/mttr_minutes/availability % are
         deliberately excluded — they drift every tick and would re-introduce the
-        per-tick write amplification. Consequence (accepted, as with display_names):
-        those drifting values on the live state refresh on the next real write — any
-        count change, offline event, battery/signal change — not every tick.
+        per-tick write amplification. Consequence (accepted): those drifting values
+        on the live state refresh on the next real write — any count change,
+        offline event, entity-list/name/row change — not every tick.
         """
         # Start of a dedup compare = start of an update turn. Drop the attrs memo
         # so this compare and HA's subsequent state read share ONE fresh build
@@ -1122,10 +1122,20 @@ class GroupSummarySensor(DedupCoordinatorSensor):
         # Fold both the essential and non-essential offline_events signatures in,
         # so a new outage on either tier triggers a write and refreshes the live
         # map the card reads. Drifting mtbf/mttr/availability stay out (see above).
+        # The entity lists/names/row map change only on a transition or an edit:
+        # folded in so a flat-count swap (A goes low-battery as B clears) or a
+        # rename still publishes.
         return {
             **stored,
             "_ea_relsig": _relsig("reliability"),
             "_ea_relsig_ne": _relsig("reliability_non_essential"),
+            "_ea_statesig": transition_sig(attrs),
+            "_ea_rowsig": tuple(
+                sorted(
+                    (rep, tuple(m))
+                    for rep, m in (attrs.get("row_members") or {}).items()
+                )
+            ),
         }
 
     def _ea_reset_cache(self) -> None:

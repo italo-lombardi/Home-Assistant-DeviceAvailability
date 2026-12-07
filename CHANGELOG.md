@@ -15,6 +15,7 @@ All notable changes to this project will be documented in this file.
 - **`stale_recovered` now reports when the data went stale.** Its `stale_since` carried the time of the fresh update that ended the stale period, so "stale for X min" notifications showed about 0. It now matches the `stale` event's `stale_since`, as documented.
 - **Signal sensors flapping between poor and unavailable no longer spam events.** Each reading after an unavailable/unknown gap committed instantly, skipping the 60 s debounce, so a marginal link fired `poor_signal`/`signal_ok` pairs every few seconds. A poor reading after a gap now has to hold for the full 60 s like any other move into poor.
 - **A newly monitored entity no longer starts at ~10 % availability.** Its first 5-minute slot counted the part before monitoring began as offline, so a healthy new entity (new group, new member, or newly labelled) read 10–12 % for its first five minutes. That lead-in is now credited with the entity's first observed state.
+- **Group Summary entity lists no longer freeze when counts stay flat.** When one entity went low-battery, stale or poor-signal as another cleared in the same refresh (count unchanged), or a display name changed, the summary's unrecorded lists kept the old entity until some count moved, so the card showed the wrong device. These changes now publish, as they already did for combined groups in 0.8.3.
 
 ## [0.8.2] - 2026-12-06
 

@@ -52,7 +52,7 @@ from .helpers import (
     resolve_display_name,
 )
 from .models import DeviceState
-from .write_dedup import WriteDedupMixin
+from .write_dedup import WriteDedupMixin, transition_sig
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -181,29 +181,6 @@ def _friendly_name(
     hass: HomeAssistant, entity_id: str, use_device_names: bool = False
 ) -> str:
     return resolve_display_name(hass, entity_id, use_device_names)
-
-
-# Unrecorded CombinedGroupSensor attrs that change only on a transition or a
-# config/name edit — folded into the write-dedup compare (see _ea_dedup_attrs).
-_DEDUP_TRANSITION_KEYS = (
-    "offline_entities",
-    "offline_entities_non_essential",
-    "stale_entities",
-    "stale_entities_non_essential",
-    "low_battery_entities",
-    "low_battery_entities_non_essential",
-    "poor_signal_entities",
-    "poor_signal_entities_non_essential",
-    "ok_signal_entities",
-    "non_essential_entities",
-    "non_essential_rows",
-    "entities",
-    "entities_collapsed",
-    "row_entity_ids",
-    "display_names",
-    "offline_since",
-    "suppressed_until",
-)
 
 
 class CombinedSubscriptionMixin:
@@ -691,11 +668,7 @@ class CombinedGroupSensor(CombinedSensorBase):
         # every count flat (A recovers as B goes offline in one refresh) or a
         # rename must still write. Ids/timestamps/names only — never drifting
         # readings (battery_levels, signal_levels, last_seen stay excluded).
-        statesig = tuple(
-            (k, tuple(sorted(v.items())) if isinstance(v, dict) else tuple(v))
-            for k in _DEDUP_TRANSITION_KEYS
-            if (v := attrs.get(k)) is not None
-        )
+        statesig = transition_sig(attrs)
         # Per-member `groups` breakdown (counts, id lists, names, flags only):
         # a change in ONE member (e.g. a shared entity suppressed in one group,
         # its merged row kept from the other) leaves every combined value flat.
