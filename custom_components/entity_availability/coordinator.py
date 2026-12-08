@@ -92,9 +92,10 @@ _LOGGER = logging.getLogger(__name__)
 # 0.5s covers real protocol flap windows (Zigbee/Z-Wave/WiFi all settle within 1s)
 # without adding perceptible latency. False-alarm filtering is handled separately
 # by the cooldown setting, so debounce only needs to batch burst events.
+_STATE_CHANGE_DEBOUNCE = 0.5  # seconds
+
 # Registry "update" change keys that can alter label-group membership.
 _MEMBERSHIP_CHANGE_KEYS = frozenset({"labels", "entity_id", "disabled_by", "device_id"})
-_STATE_CHANGE_DEBOUNCE = 0.5  # seconds
 
 # Persist availability data at most once per this interval (wall-clock). The
 # coordinator ticks on every 30s poll AND on every debounced state-change
@@ -1367,7 +1368,20 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                 # Created by suppress_entity before the first tick, or restored
                 # without a timestamp (pre-0.8 / corrupt file): start the MTBF
                 # uptime clock now instead of reporting MTBF 0.0 forever.
-                device.monitored_since = now
+                # (Earliest known timestamp for a restored legacy record, so an
+                # open or suppressed outage is not treated as starting after it.)
+                device.monitored_since = min(
+                    (
+                        t
+                        for t in (
+                            device.offline_since,
+                            device.suppressed_at,
+                            device.cooldown_start,
+                        )
+                        if t is not None
+                    ),
+                    default=now,
+                )
 
             # Set non-essential flag (must be before suppressed continue so both flags are set)
             device.is_non_essential = entity_id in self._non_essential
@@ -1430,6 +1444,11 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                 # portion, since the availability%/bucket path records nothing while
                 # suppressed (counting it would make MTTR disagree with availability%).
                 is_bad = state is None or state.state in self._bad_states
+                if not is_bad:
+                    # A bad spell that ended while suppressed is over: a stale
+                    # cooldown_start would back-date the NEXT spell (and its booked
+                    # pre-suppression downtime) to this dead one.
+                    device.cooldown_start = None
                 if not is_bad and device.is_offline:
                     if device.offline_since is not None:
                         # Observed window = [eff_start, suppressed_at]. eff_start
@@ -1867,7 +1886,15 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
             if self._signal_enabled and (
                 device.signal_edge_restored and device.signal_quality is None
             ):
-                pass  # restored edge, no reading yet — keep prev_signal_poor as is
+                # Restored edge, no reading yet: keep prev_signal_poor as is. If the
+                # sensor never comes back (startup grace over), drop it silently.
+                if (
+                    self._startup_time is not None
+                    and (now - self._startup_time).total_seconds()
+                    >= STARTUP_GRACE_PERIOD
+                ):
+                    device.prev_signal_poor = False
+                    device.signal_edge_restored = False
             elif self._signal_enabled:
                 device.signal_edge_restored = False
                 signal_poor = device.signal_quality == "poor"

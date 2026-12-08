@@ -9594,3 +9594,86 @@ async def test_battery_threshold_zero_clears_restored_low_flag(
     assert device.is_low_battery is False
     assert device.battery_level is None
     assert events == []
+
+
+async def test_cooldown_start_cleared_when_bad_spell_ends_while_suppressed(
+    mock_hass: HomeAssistant, mock_config_entry
+) -> None:
+    """Review: a device in cooldown that recovers while suppressed must drop its
+    cooldown_start; otherwise the next spell is back-dated to the dead one and its
+    pre-suppression downtime is booked from there.
+
+    MUTATION: drop the `cooldown_start = None` for healthy suppressed devices -> red.
+    """
+    eid = "binary_sensor.device_a"
+    t0 = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+    with (
+        patch.object(
+            EntityAvailabilityCoordinator, "_async_save_storage", new_callable=AsyncMock
+        ),
+        freeze_time(t0) as ft,
+    ):
+        coord = EntityAvailabilityCoordinator(mock_hass, mock_config_entry)
+        coord._last_update = None
+        coord._startup_time = None
+        coord._cooldown = 600
+        mock_hass.states.async_set(eid, STATE_ON)
+        await coord._async_update_data()
+        dev = coord.device_states[eid]
+        ft.move_to(t0 + timedelta(minutes=10))
+        mock_hass.states.async_set(eid, STATE_UNAVAILABLE)
+        await coord._async_update_data()  # cooldown starts
+        ft.move_to(t0 + timedelta(minutes=13))
+        coord.suppress_entity(eid)
+        ft.move_to(t0 + timedelta(minutes=20))
+        mock_hass.states.async_set(eid, STATE_ON)
+        await coord._async_update_data()  # recovers while suppressed
+        assert dev.cooldown_start is None
+        ft.move_to(t0 + timedelta(minutes=40))
+        mock_hass.states.async_set(eid, STATE_UNAVAILABLE)
+        await coord._async_update_data()  # a NEW spell, still suppressed
+        ft.move_to(t0 + timedelta(minutes=60))
+        coord.unsuppress_entity(eid)
+        await coord._async_update_data()
+        assert dev.is_offline and dev.offline_since == t0 + timedelta(minutes=40)
+        ft.move_to(t0 + timedelta(minutes=65))
+        mock_hass.states.async_set(eid, STATE_ON)
+        await coord._async_update_data()
+    assert dev.total_offline_seconds == 300.0
+
+
+async def test_legacy_monitored_since_stamped_from_earliest_timestamp(
+    mock_hass: HomeAssistant, mock_config_entry
+) -> None:
+    """Review: a restored record without monitored_since is stamped from its earliest
+    known timestamp, so an open+suppressed outage keeps its observed time.
+
+    MUTATION: stamp `now` always -> the outage is un-counted (0 events), red.
+    """
+    eid = "binary_sensor.device_a"
+    t0 = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+    with (
+        patch.object(
+            EntityAvailabilityCoordinator, "_async_save_storage", new_callable=AsyncMock
+        ),
+        freeze_time(t0),
+    ):
+        coord = EntityAvailabilityCoordinator(mock_hass, mock_config_entry)
+        coord._last_update = None
+        coord._startup_time = None
+        from custom_components.entity_availability.models import DeviceState
+
+        dev = DeviceState(
+            entity_id=eid,
+            is_offline=True,
+            offline_since=t0 - timedelta(hours=2),
+            offline_event_count=1,
+            is_suppressed=True,
+            suppressed_at=t0 - timedelta(hours=1),
+        )
+        coord._device_states[eid] = dev
+        coord._suppressed[eid] = None
+        mock_hass.states.async_set(eid, STATE_ON)
+        await coord._async_update_data()
+    assert dev.offline_event_count == 1
+    assert dev.total_offline_seconds == 3600.0

@@ -279,3 +279,27 @@ async def test_restored_stale_held_while_entity_unavailable_in_startup_grace(
     await c2._async_update_data()
     await hass.async_block_till_done()
     assert len(stale) == 1 and rec == []
+
+
+async def test_restored_poor_edge_dropped_silently_if_sensor_never_returns(
+    mock_hass, mock_config_entry
+) -> None:
+    """Review: a restored poor edge must not live forever when the signal sensor is gone;
+    after the startup grace it is dropped with no event.
+
+    MUTATION: drop the post-grace clear -> prev_signal_poor stays True, red.
+    """
+    hass = mock_hass
+    ok: list = []
+    hass.bus.async_listen(EVENT_SIGNAL_OK, ok.append)
+    entry = _signal_entry(mock_config_entry)
+    await _poor_then_save(hass, entry)
+    hass.states.async_remove(RSSI)
+    c2 = await _restart(hass, entry)
+    c2._startup_time = datetime.now(timezone.utc)
+    await c2._async_update_data()
+    assert c2.device_states[EID].prev_signal_poor is True  # still in grace
+    c2._startup_time = datetime.now(timezone.utc) - timedelta(hours=1)
+    await c2._async_update_data()
+    await hass.async_block_till_done()
+    assert c2.device_states[EID].prev_signal_poor is False and ok == []
