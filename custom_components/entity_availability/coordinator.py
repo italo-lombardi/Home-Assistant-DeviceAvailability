@@ -1327,6 +1327,11 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                 )
 
             device = self._device_states[entity_id]
+            if device.monitored_since is None:
+                # Created by suppress_entity before the first tick, or restored
+                # without a timestamp (pre-0.8 / corrupt file): start the MTBF
+                # uptime clock now instead of reporting MTBF 0.0 forever.
+                device.monitored_since = now
 
             # Set non-essential flag (must be before suppressed continue so both flags are set)
             device.is_non_essential = entity_id in self._non_essential
