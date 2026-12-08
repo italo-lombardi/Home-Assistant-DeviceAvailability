@@ -23,6 +23,31 @@ from .coordinator import EntityAvailabilityCoordinator
 from .write_dedup import DedupCoordinatorBinarySensor
 
 
+def _offline_pred(d) -> bool:
+    """Essential, non-suppressed, offline device (matches offline_count)."""
+    return d.is_offline and not d.is_suppressed and not d.is_non_essential
+
+
+def _ne_offline_pred(d) -> bool:
+    return d.is_offline and not d.is_suppressed and d.is_non_essential
+
+
+def _low_battery_pred(d) -> bool:
+    """Essential, non-suppressed, ONLINE low-battery device — what
+    low_battery_count counts (an offline device surfaces as offline)."""
+    return (
+        d.is_low_battery
+        and not d.is_suppressed
+        and not d.is_offline
+        and not d.is_non_essential
+    )
+
+
+def _ne_low_battery_pred(d) -> bool:
+    """Matches the non-essential low_battery count (not offline-gated)."""
+    return d.is_low_battery and not d.is_suppressed and d.is_non_essential
+
+
 def _stale_pred(d) -> bool:
     """Essential, non-suppressed, ONLINE, stale device — the shared predicate the
     any_stale binary and the stale count/list sensors agree on (offline+stale
@@ -110,11 +135,10 @@ class AnyOfflineBinarySensor(DedupCoordinatorBinarySensor):
         self._offline_entities: list[str] = []
 
     def _refresh_offline(self) -> list[str]:
-        """Compute and return the current list of offline, non-suppressed, non-essential entity IDs."""
+        """Offline, non-suppressed, essential entity IDs (one per collapsed row)."""
         self._offline_entities = [
             d.entity_id
-            for d in self.coordinator.device_states.values()
-            if d.is_offline and not d.is_suppressed and not d.is_non_essential
+            for d in self.coordinator.representative_states_matching(_offline_pred)
         ]
         return self._offline_entities
 
@@ -221,17 +245,13 @@ class NonEssentialAnyOfflineBinarySensor(DedupCoordinatorBinarySensor):
 
     @property
     def is_on(self) -> bool:
-        return any(
-            d.is_offline and not d.is_suppressed and d.is_non_essential
-            for d in self.coordinator.device_states.values()
-        )
+        return bool(self.coordinator.representative_states_matching(_ne_offline_pred))
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         entities = [
             d.entity_id
-            for d in self.coordinator.device_states.values()
-            if d.is_offline and not d.is_suppressed and d.is_non_essential
+            for d in self.coordinator.representative_states_matching(_ne_offline_pred)
         ]
         return {"offline_entities": entities, "offline_count": len(entities)}
 
@@ -321,19 +341,15 @@ class AnyLowBatteryBinarySensor(DedupCoordinatorBinarySensor):
 
     @property
     def is_on(self) -> bool:
-        """Return True if any essential entity has low battery."""
-        return any(
-            d.is_low_battery and not d.is_suppressed and not d.is_non_essential
-            for d in self.coordinator.device_states.values()
-        )
+        """Return True if any essential, online entity has low battery."""
+        return bool(self.coordinator.representative_states_matching(_low_battery_pred))
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return low battery entity details."""
         entities = [
             d.entity_id
-            for d in self.coordinator.device_states.values()
-            if d.is_low_battery and not d.is_suppressed and not d.is_non_essential
+            for d in self.coordinator.representative_states_matching(_low_battery_pred)
         ]
         return {"low_battery_entities": entities, "low_battery_count": len(entities)}
 
@@ -487,16 +503,16 @@ class AnyLowBatteryNonEssentialBinarySensor(DedupCoordinatorBinarySensor):
 
     @property
     def is_on(self) -> bool:
-        return any(
-            d.is_low_battery and not d.is_suppressed and d.is_non_essential
-            for d in self.coordinator.device_states.values()
+        return bool(
+            self.coordinator.representative_states_matching(_ne_low_battery_pred)
         )
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         entities = [
             d.entity_id
-            for d in self.coordinator.device_states.values()
-            if d.is_low_battery and not d.is_suppressed and d.is_non_essential
+            for d in self.coordinator.representative_states_matching(
+                _ne_low_battery_pred
+            )
         ]
         return {"low_battery_entities": entities, "low_battery_count": len(entities)}

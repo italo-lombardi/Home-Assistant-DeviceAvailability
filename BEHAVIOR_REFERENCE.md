@@ -41,7 +41,9 @@ chosen when the group is created:
   (union, not intersection). Members = every entity carrying any selected
   monitor-label **directly**, plus every entity belonging to a **device** that
   carries one, deduped. The set is re-resolved **live**: tag an entity or device
-  and it joins within a short debounce (seconds); untag it and it leaves. No
+  and it joins within a short debounce (seconds); untag it and it leaves. Renaming,
+  disabling or re-enabling a labelled entity, or moving it to another device, also
+  re-resolves the set (a renamed entity keeps its place under its new id). No
   restart, no re-save. The **Non-Essential Labels** field adds further members
   that are monitored but flagged non-essential — an entity carrying any
   non-essential label joins even if it carries none of the monitor-labels (same
@@ -67,7 +69,8 @@ single entity can trip several at once. Most often going offline fires just
 `offline`. But because an offline entity stops sending readings, any axis that
 was *already* flagged sees "no data" as a recovery: an entity that was stale
 fires `stale_recovered`, and one on poor signal fires `signal_ok`, in the same
-poll it goes offline. Battery is the exception — its last-known level is
+poll it first reads unreachable (the start of its cooldown, ahead of the `offline`
+event itself). Battery is the exception — its last-known level is
 retained, so it stays quiet rather than falsely recovering.
 
 ---
@@ -80,7 +83,9 @@ name), and `entry_id` (the group's config entry). Beyond those three, each
 event carries the fields in the table. At fire time the coordinator also stamps
 the firing category's `{cat}_count` and `{cat}_entities` onto the payload — a
 snapshot of the group's state in that category at the moment of the transition
-(device-collapsed representatives, non-suppressed, essential only). Use the
+(one matching member per device when collapsed, non-suppressed, essential only). Non-essential entities are left out of that
+snapshot but still fire their own per-group events, so a non-essential entity's
+event can carry e.g. `offline_count: 0`. Use the
 payload count, not the matching sensor: the sensor is written asynchronously
 and may lag a poll.
 
@@ -141,6 +146,14 @@ entity enters a configured bad state (or goes missing)
   when the event fired.
 - **recovered** fires when the entity comes back; `downtime_seconds` is the
   measured outage, and `offline_count`/`offline_entities` already exclude it.
+- **Recorder limit on `offline_count` attributes.** The `offline_count` sensor
+  publishes one top-level attribute per offline entity (`offline`, `since`,
+  `last_recovery`, `last_downtime_seconds`; roughly 200 bytes each). With about
+  85 or more essential entities offline at once in one group, the attributes
+  exceed the recorder's 16 KB limit: HA logs a warning and stores no attribute
+  history for those rows. The count state and the live attributes (read by the
+  card and automations) are unaffected. The layout is documented API, so it is
+  left as is.
 
 ---
 
@@ -149,7 +162,8 @@ entity enters a configured bad state (or goes missing)
 Stale catches an entity that is **reachable** (`available`) but has silently
 stopped sending data — a frozen sensor that still answers but never updates.
 Disabled by default (`staleness_threshold = 0`); only evaluated when the
-threshold is > 0 and a state is present.
+threshold is > 0, a state is present, and the entity is not in a bad state — an
+offline (or cooling-down) entity is never stale, however long it stays down.
 
 **Which timestamp counts** (option `staleness_use_last_updated`, default off):
 
@@ -179,10 +193,13 @@ immediately.
 ## 5. Battery lifecycle
 
 Battery monitoring is **on by default** — `battery_threshold` is **20 %** (set
-it to 0 to switch battery off entirely).
+it to 0 to switch battery off entirely). Switching it off clears any low-battery
+flag and stored level on the next refresh, silently: no `battery_ok` event fires,
+and `any_low_battery` / `low_battery_count` drop to off / 0.
 
 **Where the level is read from.** Every entity you track gets a battery-mapping
-row when you set the group up, so in practice the mapping is what's read:
+row when you set the group up or save its options, so in practice the mapping is
+what's read:
 
 1. **The mapping you set** (`battery_entity_map`) — always wins, even when the
    entity could report its own battery. A row pointing at a sensor reads that
@@ -190,9 +207,11 @@ row when you set the group up, so in practice the mapping is what's read:
    any other uses its numeric reading). Map an entity to **itself** to read its
    own level. A row left **empty** means "this one has no battery" and skips it.
 
-If an entity somehow has no mapping row at all — only an imported or hand-edited
-config can reach this, never the normal UI — the integration falls back, in
-order, to the first that yields a value:
+If an entity has no mapping row at all, the integration falls back, in order,
+to the first that yields a value. This happens for a label-group member that
+joined after the group's options were last saved (re-open the options to give it
+a row; until then its battery sensor is read on the regular poll, not on its
+state changes), and for an imported or hand-edited config:
 
 2. **The entity itself**, if it's a battery entity (device class `battery`) and
    currently reachable.
@@ -214,8 +233,8 @@ cannot suggest them. For those, map the entity to **itself** (step 1 then reads
 its own state/attributes): leaving the box empty does **not** fall back to
 steps 2–3, because the UI writes a row for every tracked entity and an empty row
 means "no battery" (step 1 returns skip). The runtime fallback chain (steps 2–5)
-is reached only by an entity with **no row at all** — an imported or hand-edited
-config, never the normal UI.
+is reached only by an entity with **no row at all**: a label-group member that
+joined after the options were last saved, or an imported/hand-edited config.
 
 When you **add** a group, each entity's box is pre-filled with that guess when
 one is found (a battery sibling or `sensor.<entity>_battery` companion); when
@@ -330,6 +349,11 @@ transient — storage serializes buckets only, never `DeviceState`). Mechanics:
   oscillation never accumulates the duration, so it never commits.
 - good↔ok moves are **not** a poor-boundary cross and commit instantly (no
   debounce), as before.
+- After a `None` gap the next reading seeds instantly if it is good/ok. A
+  **poor** reading after a gap is a non-poor→poor crossing: it is held (quality
+  stays `None`) for the full window, so a sensor flapping between poor and
+  unavailable cannot spam `poor_signal`/`signal_ok`. Only a device's very first
+  reading (e.g. after startup) commits poor instantly.
 
 The gate sits at the single commit point, so **display tier, the poor recorded
 count, and both edge events all move off the same `signal_quality`** — they
@@ -417,6 +441,15 @@ mapped *sensor*, not its value, decides identity.
 poor_signal) counts rows, so with collapse on, one physical device with a low
 battery is **one** low_battery — not one per entity on it.
 
+**Lists stay current even when counts don't move.** The Group Summary's entity
+lists (`offline_entities`, `low_battery_entities`, `stale_entities`,
+`poor_signal_entities`, …), display names and row map are unrecorded, but any
+change to them still publishes a new state — e.g. one device's battery recovering
+as another's drops in the same refresh keeps `low_battery` at 1 but moves the
+list. Drifting readings (`battery_levels`, `signal_levels`, `last_seen`) and
+`ok_signal_entities` (the good/ok edge has no hysteresis) do not trigger a write
+on their own; they refresh with the next write.
+
 ---
 
 ## 9. Combined groups
@@ -424,15 +457,19 @@ battery is **one** low_battery — not one per entity on it.
 A **combined group** aggregates several individual groups into one entry. It
 fires **all eight events** — the same set an individual group fires (offline,
 recovered, low_battery, battery_ok, stale, stale_recovered, poor_signal,
-signal_ok). An automation written for an individual group works **identically**
-on a combined group; only the `entry_id` it matches on differs.
+signal_ok). An automation written for an individual group works the same way
+on a combined group for essential entities; only the `entry_id` it matches on
+differs. A transition is **not** relayed when no owning group monitors the
+entity as essential (after the per-group override) and unsuppressed.
 
 - **Relayed, not re-derived.** The combined group does not re-compute edges. It
   listens on the bus for the eight events, and whenever a **member** individual
   group fires one, it re-fires that same event under the **combined entry's own**
   `entry_id` (and `group` name). The relay runs in the
   `CombinedGroupSensor` (`{entry_id}_combined_summary`), off the sensor's
-  state path — it fires **iff** a member already fired, adding no event volume.
+  state path — it fires only when a member already fired, and only for entities
+  that are essential (after override) and unsuppressed in at least one owning
+  group, so it adds no event volume.
 - **Per-entity fields pass straight through.** `offline_since`,
   `downtime_seconds`, `battery_level`, `stale_since`, `signal_level`,
   `signal_quality` — whatever the member coordinator stamped on the child event
@@ -450,9 +487,27 @@ on a combined group; only the `entry_id` it matches on differs.
     not low_battery (no double-count; EC5/EC8). So on a `low_battery` event the
     relayed `low_battery_count` can exceed the `combined_summary.low_battery`
     attribute by the number of entities that are both low and offline.
-- The payload `entity_id` is the **collapse representative's bare entity_id**
-  string (never the internal `row_key`). Collapse applies when the owning group
-  has both *use device names* and *collapse devices* on.
+- **A shared entity relays once per edge.** When an entity is in several member
+  groups, each member fires its own event, at its own time (cooldown, startup
+  grace and thresholds are per group). The combined group follows its **own
+  row** for the entity — the same row its counts use: it relays the going-bad
+  event once that row goes bad and the recovery once it is good again, dropping
+  the rest, so a relayed event's count always includes (or no longer includes)
+  the entity. When the members' settings for the entity match, the row is one
+  member's view (an unsuppressed member wins over a suppressed one; otherwise
+  the first member listed), so another member confirming earlier (e.g. shorter
+  cooldown) is not relayed. With differing settings each member has its own row
+  and the first one to go bad is relayed. Only members that monitor the entity
+  as essential and unsuppressed count. The relay follows events, not the row itself: if the row's state changes
+  without any member event (e.g. suppressing the entity in the member group whose
+  state the row shows, which hands the row to another member), the combined count
+  moves but no event is relayed; the combined sensors always show the right value.
+- The payload `entity_id` is the bare entity_id of the entity that transitioned,
+  copied unchanged from the member event (never the internal `row_key`). With
+  device collapse on (the owning group has both *use device names* and *collapse
+  devices* on), `{cat}_entities` lists one matching member per device (the first
+  matching member), so the transitioning entity may not appear in it; match by
+  device, not by `entity_id in {cat}_entities`.
 
 **Live member tracking.** Combined entities are push-updated by their member
 groups' coordinators — they are not polled. Editing a member group's options
@@ -522,6 +577,9 @@ Source of truth: `custom_components/entity_availability/storage.py`
 by 5-minute buckets of online seconds. Selectable windows: `today`, `24h`, `3d`,
 `5d`, `7d` (default selection `today` + `7d`). Each selected window creates one
 `sensor.*_availability_<window>`; selecting none creates no availability sensor.
+A newly monitored entity's first bucket credits the part of its 5-minute slot
+before monitoring began with the entity's first observed state, so a healthy new
+entity reads 100 % from the start rather than ~10 % for its first five minutes.
 
 **`today` is a calendar day, not a rolling 24 h.** `today` is read from **local
 midnight** (HA's configured timezone, via `dt_util.start_of_local_day`, converted
@@ -567,6 +625,19 @@ and on **unload/reload** of the group — so a normal restart never rolls back a
 recovery, a suppression, a statistics reset or the last buckets. (Before 0.8.3
 HA stop did not trigger it: up to 5 minutes were lost on every restart.)
 
+**Edge flags survive a restart.** The saved per-entity state includes whether the
+entity was **stale** and whether its signal was **poor**, so a restart does not
+re-fire `stale` / `poor_signal` for a condition that began before it (and `stale_recovered` still reports when the data went stale), and one that
+ended while HA was down fires its `stale_recovered` / `signal_ok` once on the first
+refresh. Stale is restored only when staleness follows the entity's last *change*
+(the default); with *use last updated* the age is re-read from HA's state each
+poll, so nothing is restored. A restored stale flag is held for the first minute of startup grace while the entity is still
+`unavailable` (it cannot be judged yet, so it is still counted stale during that
+minute) and is then re-evaluated normally. A restored poor signal waits for the
+first signal reading before deciding (a sensor still `unavailable` right after boot
+is not read as a recovery); if no reading arrives by the end of startup grace the
+edge is dropped silently, so a later poor reading fires `poor_signal` afresh.
+
 > **History is not recovered by widening.** Narrowing a window discards buckets
 > beyond the new (shorter) retention on the next save; widening the window again
 > later does **not** bring that history back — it only begins retaining the longer
@@ -611,7 +682,11 @@ of a **non-negative, in-window** downtime. The rules below all serve it:
   downtime — the part before suppression began **and** any part after it ends if the
   device is still down — because the availability percentage records nothing during
   suppression; counting the suppressed span would make the two metrics disagree on
-  the same outage. An outage can never *open* while suppressed. The device's
+  the same outage. An outage can never *open* while suppressed: a device that goes
+  down while suppressed opens its outage once suppression ends, and only the part
+  after suppression ended is booked, even though its "offline since" is the moment
+  it actually went down. Suppressing and unsuppressing it more than once before the
+  outage opens books each observed (unsuppressed) stretch once. The device's
   displayed "offline since" and the recovery event's `downtime_seconds` stay the full
   physical outage; only the reliability counter excludes the suppressed interval.
 - **Reset while down.** `reset_statistics` forgets the past (completed outages,
@@ -629,6 +704,8 @@ the always-enabled **Group Summary** sensor's `reliability` attribute (keyed by
 entity id, non-essential excluded, suppressed included — identical membership to
 the MTBF/MTTR sensors). This is pure exposure: the numbers come from the same
 `reliability_stats()` computation, so they match the dedicated sensors exactly and
-no reliability math changed. The attribute is unrecorded; only a new offline event
-(not per-tick uptime drift) refreshes the live value, so it stays current within
-one event without adding recorder rows. The **Reliability Table card** reads it.
+no reliability math changed. The attribute is unrecorded; only a new offline event,
+a recovery, or a suppression change (not per-tick uptime drift) refreshes the live
+value, so it stays current within one event without adding recorder rows. MTTR
+moves only when an outage is booked (recovery), so it is always fresh after one;
+MTBF and availability % drift with uptime and refresh with the next such event. The **Reliability Table card** reads it.

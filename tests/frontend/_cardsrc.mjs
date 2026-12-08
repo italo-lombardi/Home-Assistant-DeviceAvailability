@@ -37,7 +37,9 @@ export function extractConst(name) {
 export function extractMethods(names) {
   const proto = {};
   for (const name of names) {
-    const start = cardSource.indexOf(`\n  ${name}(`);
+    let start = cardSource.indexOf(`\n  ${name}(`);
+    const isAsync = start < 0 && cardSource.includes(`\n  async ${name}(`);
+    if (isAsync) start = cardSource.indexOf(`\n  async ${name}(`);
     if (start < 0) throw new Error(`could not locate method ${name} in card source`);
     // Find the method's opening brace, then brace-match to its close.
     const open = cardSource.indexOf("{", start);
@@ -69,7 +71,9 @@ export function extractMethods(names) {
     const argStr = sig.slice(sig.indexOf("(") + 1, sig.lastIndexOf(")"));
     const body = block.slice(block.indexOf("{") + 1, block.lastIndexOf("}"));
     // eslint-disable-next-line no-new-func
-    proto[name] = new Function(argStr, body);
+    proto[name] = isAsync
+      ? new (Object.getPrototypeOf(async () => {}).constructor)(argStr, body)
+      : new Function(argStr, body);
   }
   class CardStub {
     constructor({ hass = null } = {}) {

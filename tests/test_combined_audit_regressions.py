@@ -381,3 +381,99 @@ async def test_combined_ok_signal_entities_order_is_stable(mock_hass) -> None:
     await hass.async_block_till_done()
     ok = hass.states.get(SUMMARY).attributes["ok_signal_entities"]
     assert ok == sorted(ok) and len(ok) == 2, ok
+
+
+def test_any_offline_attrs_dedup_shared_entity(mock_hass) -> None:
+    """A29: an entity offline in two member groups is listed/counted once,
+    matching the combined offline_count sensor.
+
+    MUTATION: drop the dict.fromkeys dedup in the binary attrs -> red.
+    """
+    from custom_components.entity_availability.combined_binary_sensor import (
+        CombinedGroupAnyOfflineBinarySensor,
+    )
+    from custom_components.entity_availability.combined_sensor import (
+        CombinedOfflineCountSensor,
+    )
+    from custom_components.entity_availability.models import DeviceState
+    from tests.test_combined_device_map_hoist import _coord
+
+    ga, gb = _group("ga", "A", ["sensor.x"]), _group("gb", "B", ["sensor.x"])
+    mock_hass.data[DOMAIN] = {
+        "ga": _coord(
+            mock_hass, ga, {"sensor.x": DeviceState("sensor.x", is_offline=True)}
+        ),
+        "gb": _coord(
+            mock_hass, gb, {"sensor.x": DeviceState("sensor.x", is_offline=True)}
+        ),
+    }
+    ce = _combined("cc", "C", ["ga", "gb"])
+    attrs = CombinedGroupAnyOfflineBinarySensor(
+        mock_hass, ce, "C", "c", ["ga", "gb"]
+    ).extra_state_attributes
+    count = CombinedOfflineCountSensor(
+        mock_hass, ce, "C", "c", ["ga", "gb"]
+    ).native_value
+    assert attrs == {"offline_entities": ["sensor.x"], "offline_count": 1}
+    assert count == 1
+
+
+async def test_combined_summary_exposes_entry_id(mock_hass) -> None:
+    """A15: the card's actions target the combined entry id (services expand it
+    to each member). MUTATION: drop the entry_id attr -> red."""
+    await _setup(mock_hass)
+    assert mock_hass.states.get(SUMMARY).attributes["entry_id"] == "cc"
+
+
+def test_any_offline_attrs_collapse_like_offline_count(mock_hass) -> None:
+    """A collapse-active member with 2 offline entities on one device = 1 row."""
+    from unittest.mock import MagicMock, patch
+
+    from custom_components.entity_availability.combined_binary_sensor import (
+        CombinedGroupAnyOfflineBinarySensor,
+    )
+    from custom_components.entity_availability.combined_sensor import (
+        CombinedOfflineCountSensor,
+    )
+    from custom_components.entity_availability.models import DeviceState
+    from tests.test_combined_sensor import (
+        TestCombinedRecentlyCollapse,
+        _make_combined_entry,
+    )
+
+    h = TestCombinedRecentlyCollapse()
+    eids = ["binary_sensor.ca", "binary_sensor.cb"]
+    entry_a = h._collapse_entry("c_entry_a", "Group A", eids)
+    coord_a = h._coord(
+        mock_hass,
+        entry_a,
+        {e: DeviceState(entity_id=e, is_offline=True) for e in eids},
+    )
+    mock_hass.data[DOMAIN] = {"c_entry_a": coord_a}
+    combined = _make_combined_entry("c_combined", "Combined", ["c_entry_a"])
+    ent = MagicMock(device_id="shared_dev")
+    dev = MagicMock(name_by_user=None)
+    dev.name = "D"
+    cnt = CombinedOfflineCountSensor(
+        mock_hass, combined, "Combined", "combined", ["c_entry_a"]
+    )
+    b = CombinedGroupAnyOfflineBinarySensor(
+        mock_hass, combined, "Combined", "combined", ["c_entry_a"]
+    )
+    with (
+        patch(
+            "custom_components.entity_availability.helpers.er.async_get",
+            return_value=MagicMock(async_get=MagicMock(return_value=ent)),
+        ),
+        patch(
+            "custom_components.entity_availability.helpers.dr.async_get",
+            return_value=MagicMock(async_get=MagicMock(return_value=dev)),
+        ),
+    ):
+        n = cnt.native_value
+        attrs = b.extra_state_attributes
+        cnt_entities = cnt.extra_state_attributes["entities"]
+        assert b.is_on
+    assert n == 1
+    assert attrs["offline_count"] == n
+    assert attrs["offline_entities"] == cnt_entities

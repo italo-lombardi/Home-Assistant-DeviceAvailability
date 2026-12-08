@@ -94,6 +94,9 @@ _LOGGER = logging.getLogger(__name__)
 # by the cooldown setting, so debounce only needs to batch burst events.
 _STATE_CHANGE_DEBOUNCE = 0.5  # seconds
 
+# Registry "update" change keys that can alter label-group membership.
+_MEMBERSHIP_CHANGE_KEYS = frozenset({"labels", "entity_id", "disabled_by", "device_id"})
+
 # Persist availability data at most once per this interval (wall-clock). The
 # coordinator ticks on every 30s poll AND on every debounced state-change
 # refresh, so gating on a tick COUNT made a busy group save every ~40s. Gating
@@ -315,11 +318,34 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
         Books `[eff_start, suppressed_at]` (observed, pre-suppression) into
         total_offline_seconds and advances reliability_booked_until to `now`, so the
         eventual normal recovery books only the post-suppression remainder and the
-        suppressed span is never counted. No-op if the device isn't in a booked
-        outage-while-suppressed state. offline_since is NOT touched (card/display/
+        suppressed span is never counted. offline_since is NOT touched (card/display/
         payload keep the true physical start); the count is unchanged (one event).
+
+        Not in an open outage but bad NOW: the outage opens after suppression
+        ends, with offline_since backdated to cooldown_start or the entity's
+        last_changed (possibly inside the suppressed span). Fence the booking at
+        `now` minus the bad time observed BEFORE suppression (a device already in
+        cooldown when suppressed), so recovery books exactly pre + post and never
+        the suppressed span. A healthy device gets no fence (a stale fence would
+        swallow a later outage after a backward clock jump); a fence left by an
+        outage that never opens is cleared when the device is next seen healthy.
         """
-        if not (device.is_offline and device.offline_since and device.suppressed_at):
+        if device.suppressed_at is None:
+            return
+        if not (device.is_offline and device.offline_since):
+            state = self.hass.states.get(device.entity_id)
+            if state is not None and state.state not in self._bad_states:
+                return
+            pre = 0.0
+            if device.cooldown_start and device.cooldown_start < device.suppressed_at:
+                start = device.cooldown_start
+                # Never re-book before monitoring began or what an earlier
+                # suppress cycle of this same bad spell already fenced.
+                for floor in (device.monitored_since, device.reliability_booked_until):
+                    if floor and floor > start:
+                        start = floor
+                pre = max(0.0, (device.suppressed_at - start).total_seconds())
+            device.reliability_booked_until = now - timedelta(seconds=pre)
             return
         eff_start = device.offline_since
         if device.monitored_since and device.monitored_since > eff_start:
@@ -384,6 +410,13 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
             eff_start = device.offline_since
             if device.monitored_since and device.monitored_since > eff_start:
                 eff_start = device.monitored_since
+            # Already-booked part (mid-outage suppression) or fenced suppressed
+            # span: the open outage only accrues from the fence, as recovery will.
+            if (
+                device.reliability_booked_until
+                and device.reliability_booked_until > eff_start
+            ):
+                eff_start = device.reliability_booked_until
             in_progress = max(0.0, (now - eff_start).total_seconds())
         if completed <= 0:
             return {
@@ -709,6 +742,28 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                         None if device.is_offline else ds.get("battery_level")
                     )
                     device.is_low_battery = ds.get("is_low_battery", False)
+                    # Edge flags: without them every restart re-fires `stale` /
+                    # `poor_signal` for conditions that began before it. Stale is only
+                    # restorable when last_changed (also persisted) drives staleness;
+                    # in last_updated mode age is re-read from HA state each poll.
+                    device.is_stale = bool(
+                        ds.get("is_stale", False)
+                        and self._staleness_threshold > 0
+                        and not self._staleness_use_last_updated
+                    )
+                    try:
+                        raw_ss = ds.get("stale_since") if device.is_stale else None
+                        if raw_ss:
+                            ts = datetime.fromisoformat(raw_ss)
+                            if ts.tzinfo is None:
+                                ts = ts.replace(tzinfo=timezone.utc)
+                            device.stale_since = ts
+                    except (ValueError, TypeError):
+                        device.stale_since = None
+                    device.prev_signal_poor = bool(
+                        ds.get("prev_signal_poor", False) and self._signal_enabled
+                    )
+                    device.signal_edge_restored = device.prev_signal_poor
                     if entity_id in self._entities:
                         self._device_states[entity_id] = device
             # Restore persisted host-stall telemetry so a diagnostics download after a
@@ -780,6 +835,8 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                 or device.offline_event_count > 0
                 or device.monitored_since is not None
                 or device.is_low_battery
+                or device.is_stale
+                or device.prev_signal_poor
                 or device.last_changed is not None
                 or device.suppressed_at is not None
             ):
@@ -807,6 +864,11 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                     "total_offline_seconds": device.total_offline_seconds,
                     "battery_level": device.battery_level,
                     "is_low_battery": device.is_low_battery,
+                    "is_stale": device.is_stale,
+                    "stale_since": device.stale_since.isoformat()
+                    if device.stale_since
+                    else None,
+                    "prev_signal_poor": device.prev_signal_poor,
                     "last_changed": device.last_changed.isoformat()
                     if device.last_changed
                     else None,
@@ -943,31 +1005,38 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
             for entity_id, until in self._suppressed.items()
             if entity_id in self._entities
         }
-        availability = await self.hass.async_add_executor_job(
-            AvailabilityStorage.encode_snapshot, frozen
-        )
-        data = {
-            "availability": availability,
-            "suppressed": suppressed_data,
-            "device_states": device_states_data,
-            # Host-stall telemetry, persisted so a diagnostics download after the
-            # restart a freeze usually triggers still reflects the stall history.
-            "stall": {
-                "count": self._save_stall_count,
-                "last_wall_ms": self._last_stall_wall_ms,
-                "last_at": self._last_stall_at,
-                "gc_contaminated_count": self._gc_contaminated_save_count,
-            },
-        }
-        _LOGGER.debug(
-            "[%s] Saving storage: %d availability entries, %d suppressed, %d offline device states",
-            self.group_name,
-            len(data["availability"]),
-            len(data["suppressed"]),
-            len(device_states_data),
-        )
-        await self._store.async_save(data)
+        # The snapshot is complete: clear the flag NOW so a change made while the
+        # encode/disk write is awaited re-marks it dirty and is saved next time
+        # (clearing after the await lost it). A failed/cancelled write re-marks it.
         self._dirty = False
+        try:
+            availability = await self.hass.async_add_executor_job(
+                AvailabilityStorage.encode_snapshot, frozen
+            )
+            data = {
+                "availability": availability,
+                "suppressed": suppressed_data,
+                "device_states": device_states_data,
+                # Host-stall telemetry, persisted so a diagnostics download after the
+                # restart a freeze usually triggers still reflects the stall history.
+                "stall": {
+                    "count": self._save_stall_count,
+                    "last_wall_ms": self._last_stall_wall_ms,
+                    "last_at": self._last_stall_at,
+                    "gc_contaminated_count": self._gc_contaminated_save_count,
+                },
+            }
+            _LOGGER.debug(
+                "[%s] Saving storage: %d availability entries, %d suppressed, %d offline device states",
+                self.group_name,
+                len(data["availability"]),
+                len(data["suppressed"]),
+                len(device_states_data),
+            )
+            await self._store.async_save(data)
+        except BaseException:
+            self._dirty = True
+            raise
         # Timing for Diagnostics.
         total_ms = (time.perf_counter() - t_total0) * 1000
         self._last_save_onloop_cpu_ms = onloop_cpu_ms
@@ -1109,11 +1178,13 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
         the entity- and device-registry UPDATE payloads carry a ``changes`` dict, so an
         'update' that does not touch ``labels`` is skipped cheaply (it can't change
         membership). create/remove carry no changes dict and always re-resolve (a new
-        or removed entity/device may join or leave the label set). A non-label device
-        edit (rename, area change) therefore no longer triggers a re-resolve.
+        or removed entity/device may join or leave the label set). An entity rename,
+        enable/disable or device reassignment also changes membership (the monitored
+        id, or whether a disabled entity is resolved at all), so those re-resolve
+        too; a plain name or area edit does not.
         """
-        if event.data.get("action") == "update" and "labels" not in event.data.get(
-            "changes", {}
+        if event.data.get("action") == "update" and not (
+            _MEMBERSHIP_CHANGE_KEYS & event.data.get("changes", {}).keys()
         ):
             return
         if self._label_refresh_timer is not None:
@@ -1293,6 +1364,24 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                 )
 
             device = self._device_states[entity_id]
+            if device.monitored_since is None:
+                # Created by suppress_entity before the first tick, or restored
+                # without a timestamp (pre-0.8 / corrupt file): start the MTBF
+                # uptime clock now instead of reporting MTBF 0.0 forever.
+                # (Earliest known timestamp for a restored legacy record, so an
+                # open or suppressed outage is not treated as starting after it.)
+                device.monitored_since = min(
+                    (
+                        t
+                        for t in (
+                            device.offline_since,
+                            device.suppressed_at,
+                            device.cooldown_start,
+                        )
+                        if t is not None
+                    ),
+                    default=now,
+                )
 
             # Set non-essential flag (must be before suppressed continue so both flags are set)
             device.is_non_essential = entity_id in self._non_essential
@@ -1355,6 +1444,11 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                 # portion, since the availability%/bucket path records nothing while
                 # suppressed (counting it would make MTTR disagree with availability%).
                 is_bad = state is None or state.state in self._bad_states
+                if not is_bad:
+                    # A bad spell that ended while suppressed is over: a stale
+                    # cooldown_start would back-date the NEXT spell (and its booked
+                    # pre-suppression downtime) to this dead one.
+                    device.cooldown_start = None
                 if not is_bad and device.is_offline:
                     if device.offline_since is not None:
                         # Observed window = [eff_start, suppressed_at]. eff_start
@@ -1451,6 +1545,12 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                 and device.battery_level < self._battery_threshold + BATTERY_HYSTERESIS
             ):
                 battery_low = True
+            if self._battery_threshold <= 0:
+                # Battery monitoring off: silently drop any flag/level restored from
+                # storage (or left from before the threshold was set to 0). No
+                # battery_ok event — nothing is monitored — and the flag can't stick.
+                device.is_low_battery = False
+                device.battery_level = None
 
             # Signal check — always clear level when sensor unavailable. Unlike
             # battery (which retains last-known while the entity is healthy),
@@ -1483,9 +1583,11 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
 
             # Staleness check. Uses last_updated when configured (advances on any
             # state write, including unchanged-value reports); otherwise last_changed.
+            # Only a REACHABLE entity can be stale: a bad-state (offline/cooldown)
+            # entity is never flagged, so a long outage fires no `stale`.
             is_stale = False
             stale_ts = None
-            if self._staleness_threshold > 0 and state:
+            if self._staleness_threshold > 0 and state and not is_bad:
                 # last_updated advances on same-value writes that never fire
                 # state_changed, so read directly from HA state each poll.
                 stale_ts = (
@@ -1663,8 +1765,25 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                             "offline",
                         )
                     )
+                elif device.reliability_booked_until is not None:
+                    # Fence from a suppression that ended while bad, but the outage
+                    # never opened (recovered within cooldown): drop it so it can't
+                    # clamp a later, unrelated outage.
+                    device.reliability_booked_until = None
+                    self._dirty = True
                 device.cooldown_start = None
-                self._availability_storage.record_online(entity_id, elapsed, now)
+                storage = self._availability_storage
+                online_s = elapsed
+                if not storage.buckets.get(entity_id):
+                    # ponytail: first bucket ever has a fixed 300 s total, so the
+                    # unobserved lead-in of the slot would read as offline (a
+                    # healthy new entity at ~10% for 5 min). Credit it with this
+                    # first observed (online) state. Sum, not max: each tick's elapsed
+                    # lands in the bucket holding its END, so the slot's missing
+                    # time is exactly the lead-in. Survives the compact format.
+                    slot = storage._get_interval_start(now)
+                    online_s += (now - slot).total_seconds()
+                storage.record_online(entity_id, online_s, now)
 
             # Record offline time (offline seconds are implicitly tracked
             # as total_seconds - online_seconds in the bucket).
@@ -1679,6 +1798,7 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
             # Degraded = not offline but battery low or stale
             if is_stale and not device.is_stale:
                 device.is_stale = True
+                device.stale_since = stale_ts or now
                 pending_events.append(
                     (
                         EVENT_STALE,
@@ -1686,11 +1806,22 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                             "entity_id": entity_id,
                             "group": self.group_name,
                             "entry_id": self.entry.entry_id,
-                            "stale_since": (stale_ts or now).isoformat(),
+                            "stale_since": device.stale_since.isoformat(),
                         },
                         "stale",
                     )
                 )
+            elif (
+                not is_stale
+                and device.is_stale
+                and is_bad
+                and self._startup_time is not None
+                and (now - self._startup_time).total_seconds() < STARTUP_GRACE_PERIOD
+            ):
+                # Restored stale flag + entity still unavailable right after boot: it
+                # cannot be judged yet. Hold the flag, or the restart fires a bogus
+                # stale_recovered and then re-fires stale once the entity loads.
+                pass
             elif not is_stale and device.is_stale:
                 device.is_stale = False
                 pending_events.append(
@@ -1700,7 +1831,10 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                             "entity_id": entity_id,
                             "group": self.group_name,
                             "entry_id": self.entry.entry_id,
-                            "stale_since": (stale_ts or now).isoformat(),
+                            # Onset, not the recovery write that just reset age.
+                            "stale_since": (
+                                device.stale_since or stale_ts or now
+                            ).isoformat(),
                         },
                         "stale",
                     )
@@ -1749,7 +1883,20 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
             device.is_degraded = (not device.is_offline) and (battery_low or is_stale)
 
             # Signal quality transition events
-            if self._signal_enabled:
+            if self._signal_enabled and (
+                device.signal_edge_restored and device.signal_quality is None
+            ):
+                # Restored edge, no reading yet: keep prev_signal_poor as is. If the
+                # sensor never comes back (startup grace over), drop it silently.
+                if (
+                    self._startup_time is not None
+                    and (now - self._startup_time).total_seconds()
+                    >= STARTUP_GRACE_PERIOD
+                ):
+                    device.prev_signal_poor = False
+                    device.signal_edge_restored = False
+            elif self._signal_enabled:
+                device.signal_edge_restored = False
                 signal_poor = device.signal_quality == "poor"
                 was_poor = device.prev_signal_poor
                 if signal_poor and not was_poor:
@@ -2264,14 +2411,18 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
         clear in moments. Measuring elapsed time is immune to push rate — a 30s-polled
         sensor and a push-every-2s sensor both need the same real duration.
 
-        good<->ok moves and the None seed commit instantly (good/ok feeds no recorded
-        count). Debounce stacks AFTER hysteresis: while a cross is held,
-        device.signal_quality stays at prev, so the next refresh's hysteresis still
-        applies — both mechanisms resist leaving 'poor'.
+        good<->ok moves and the very first reading commit instantly (good/ok feeds
+        no recorded count). A reading after a None gap seeds instantly too, unless
+        it is poor: that re-entry is a non-poor->poor crossing held at None, so a
+        poor/unavailable flap cannot bypass the debounce. Debounce stacks AFTER
+        hysteresis: while a cross is held, device.signal_quality stays at prev, so
+        the next refresh's hysteresis still applies — both mechanisms resist
+        leaving 'poor'.
         """
         prev = device.signal_quality
-        # Seed: first classify after None commits instantly, no pending.
-        if prev is None:
+        first = not device.signal_seen
+        device.signal_seen = True
+        if prev is None and (first or candidate != "poor"):
             device.signal_pending_poor = None
             device.signal_pending_since = None
             return candidate

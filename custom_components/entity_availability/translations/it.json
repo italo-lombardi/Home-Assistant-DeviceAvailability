@@ -164,7 +164,8 @@
       "already_configured": "Un gruppo con questo nome esiste già.",
       "empty_group_name": "Il nome del gruppo non può essere vuoto.",
       "not_enough_groups_selected": "Seleziona almeno due gruppi da combinare.",
-      "no_labels": "Devi selezionare almeno un'etichetta."
+      "no_labels": "Devi selezionare almeno un'etichetta.",
+      "no_entities": "Devi selezionare almeno un'entità."
     },
     "abort": {
       "not_enough_groups": "Questo gruppo combinato non ha più abbastanza gruppi sorgente caricati. Aggiungi prima altri gruppi."

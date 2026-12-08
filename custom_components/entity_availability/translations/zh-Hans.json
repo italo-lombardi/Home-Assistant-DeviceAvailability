@@ -164,7 +164,8 @@
       "already_configured": "已存在同名组。",
       "empty_group_name": "组名不能为空。",
       "not_enough_groups_selected": "至少选择两个组进行合并。",
-      "no_labels": "必须至少选择一个标签。"
+      "no_labels": "必须至少选择一个标签。",
+      "no_entities": "必须至少选择一个实体。"
     },
     "abort": {
       "not_enough_groups": "此合并组的源组数量不足。请先添加更多组。"

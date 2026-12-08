@@ -164,7 +164,8 @@
       "already_configured": "Grupė tokiu pavadinimu jau egzistuoja.",
       "empty_group_name": "Grupės pavadinimas negali būti tuščias.",
       "not_enough_groups_selected": "Pasirinkite bent dvi grupes sujungimui.",
-      "no_labels": "Turite pasirinkti bent vieną žymą."
+      "no_labels": "Turite pasirinkti bent vieną žymą.",
+      "no_entities": "Turite pasirinkti bent vieną objektą."
     },
     "abort": {
       "not_enough_groups": "Šioje jungtinėje grupėje nebėra pakankamai šaltinio grupių. Pirmiausia pridėkite daugiau grupių."

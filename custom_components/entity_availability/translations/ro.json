@@ -164,7 +164,8 @@
       "already_configured": "Există deja un grup cu acest nume.",
       "empty_group_name": "Numele grupului nu poate fi gol.",
       "not_enough_groups_selected": "Selectați cel puțin două grupuri pentru combinare.",
-      "no_labels": "Trebuie să selectați cel puțin o etichetă."
+      "no_labels": "Trebuie să selectați cel puțin o etichetă.",
+      "no_entities": "Trebuie să selectați cel puțin o entitate."
     },
     "abort": {
       "not_enough_groups": "Acest grup combinat nu mai are suficiente grupuri sursă încărcate. Adăugați mai întâi mai multe grupuri."

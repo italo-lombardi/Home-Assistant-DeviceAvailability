@@ -63,7 +63,11 @@ The integration fires eight events on the Home Assistant event bus at each trans
 | `entity_availability_low_battery` | An entity's battery drops below threshold | `entity_id`, `group`, `entry_id`, `battery_level`, `low_battery_count`, `low_battery_entities` |
 | `entity_availability_battery_ok` | A low-battery entity's level rises above threshold | `entity_id`, `group`, `entry_id`, `battery_level`, `low_battery_count`, `low_battery_entities` |
 | `entity_availability_stale` | An entity stops reporting new values | `entity_id`, `group`, `entry_id`, `stale_since`, `stale_count`, `stale_entities` |
-| `entity_availability_stale_recovered` | A stale entity resumes reporting | `entity_id`, `group`, `entry_id`, `stale_count`, `stale_entities` |
+| `entity_availability_stale_recovered` | A stale entity resumes reporting | `entity_id`, `group`, `entry_id`, `stale_since`, `stale_count`, `stale_entities` |
+| `entity_availability_poor_signal` | An entity's signal drops to poor quality | `entity_id`, `group`, `entry_id`, `signal_level`, `signal_quality`, `poor_signal_count`, `poor_signal_entities` |
+| `entity_availability_signal_ok` | An entity's signal recovers from poor quality | `entity_id`, `group`, `entry_id`, `signal_level`, `signal_quality`, `poor_signal_count`, `poor_signal_entities` |
+
+Combined groups fire all eight events with the same payload plus `source_groups` (list of owning member group names).
 
 `offline_count` and `offline_entities` reflect the group's offline state at the moment the entity transitions. For `entity_availability_offline` the newly-offline entity is included; for `entity_availability_recovered` it is already excluded. Use `trigger.event.data.offline_count` in automations instead of querying the `offline_count` sensor — the sensor state is written asynchronously and may not yet reflect the transition.
 
@@ -76,7 +80,7 @@ The integration fires eight events on the Home Assistant event bus at each trans
 {{ as_local(as_datetime(trigger.event.data.offline_since | default(none))) if trigger.event.data.offline_since else "unknown" }}
 ```
 
-**Combined groups fire all 8 events** — the same set an individual group fires — **with the same payload shape plus `source_groups`**, one event per affected entity. A combined group relays each member group's events under its own `entry_id`, so an automation written for an individual group works identically on a combined one; only the `entry_id` differs. The fleet-aggregate fields (`{cat}_count`, `{cat}_entities`) are recomputed across the whole combined fleet; per-entity fields pass through unchanged.
+**Combined groups fire all 8 events** — the same set an individual group fires — **with the same payload shape plus `source_groups`**, one event per affected entity. A combined group relays each member group's events under its own `entry_id`, so an automation written for an individual group works the same way on a combined one for essential entities (non-essential-only transitions are not relayed); only the `entry_id` differs. The fleet-aggregate fields (`{cat}_count`, `{cat}_entities`) are recomputed across the whole combined fleet; per-entity fields pass through unchanged.
 
 ---
 
@@ -574,7 +578,7 @@ automation:
 
 ## Combined groups
 
-**Combined groups fire all 8 events** — the same set an individual group fires — **with the same payload shape plus `source_groups`**, one event per affected entity. A combined group relays each member group's events under its own `entry_id`, so an automation written for an individual group works identically on a combined one; only the `entry_id` differs. The fleet-aggregate fields (`{cat}_count`, `{cat}_entities`) are recomputed across the whole combined fleet; per-entity fields pass through unchanged.
+**Combined groups fire all 8 events** — the same set an individual group fires — **with the same payload shape plus `source_groups`**, one event per affected entity. A combined group relays each member group's events under its own `entry_id`, so an automation written for an individual group works the same way on a combined one for essential entities (non-essential-only transitions are not relayed); only the `entry_id` differs. The fleet-aggregate fields (`{cat}_count`, `{cat}_entities`) are recomputed across the whole combined fleet; per-entity fields pass through unchanged.
 
 **Avoiding double-fires:** combined groups fire their own event *and* each constituent home group fires its own. To respond only to the combined group, filter on `entry_id` (Settings → Integrations → entry ID in URL) or on the combined group name.
 
@@ -821,7 +825,7 @@ automation:
 
 ## Non-Essential entities
 
-Non-essential entities appear on the card and count toward `total_entities` but are excluded from offline/battery events and KPIs. The dedicated sensors let you observe them separately without triggering the same alerts as essential devices.
+Non-essential entities appear on the card and count toward `total_entities` but are excluded from the KPIs, counts and problem sensors (`any_offline` etc.). Individual groups still fire events for them (their counts leave them out); combined groups do not relay them. The dedicated sensors let you observe them separately without triggering the same alerts as essential devices.
 
 | Sensor / binary sensor | Covers |
 |---|---|

@@ -226,7 +226,7 @@ def test_relay_snapshot_bypasses_shared_store(two_group_combined):
     store = hass.data[DOMAIN][f"{DM_CACHE_PREFIX}c_1"]
     assert store == {}  # nothing built yet
 
-    count, entities, source_groups, owner_entry_ids = s._relay_fleet_snapshot(
+    count, entities, source_groups, owner_entry_ids, _ = s._relay_fleet_snapshot(
         "binary_sensor.a2", "offline"
     )
     # (1) real count from current device_states (a2 is offline).

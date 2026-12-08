@@ -4011,3 +4011,37 @@ async def test_options_label_empty_labels_errors(hass: HomeAssistant) -> None:
     assert result["type"] == FlowResultType.FORM
     assert result["step_id"] == "init"
     assert result["errors"] == {CONF_LABELS: "no_labels"}
+
+
+async def test_options_flow_rejects_zero_entities(
+    hass: HomeAssistant, mock_config_data
+) -> None:
+    """A31: emptying both entity selectors is rejected like at setup; the saved
+    group is untouched.
+
+    MUTATION: drop the `no_entities` branch -> the empty group is saved, red.
+    """
+    entry = MockConfigEntry(
+        version=1,
+        domain=DOMAIN,
+        title="Test Group",
+        data={**mock_config_data, CONF_ENTITIES: ["binary_sensor.device_a"]},
+        entry_id="test_zero_ent",
+    )
+    entry.add_to_hass(hass)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_ENTITIES: [],
+            CONF_BAD_STATES: DEFAULT_BAD_STATES,
+            CONF_COOLDOWN: DEFAULT_COOLDOWN,
+            CONF_STALENESS_THRESHOLD: DEFAULT_STALENESS_THRESHOLD,
+            CONF_BATTERY_THRESHOLD: 0,
+            CONF_AVAILABILITY_WINDOWS: ["today", "7d"],
+            CONF_USE_DEVICE_NAMES: False,
+        },
+    )
+    assert result["type"] == FlowResultType.FORM
+    assert result["errors"] == {CONF_ENTITIES: "no_entities"}
+    assert entry.data[CONF_ENTITIES] == ["binary_sensor.device_a"]

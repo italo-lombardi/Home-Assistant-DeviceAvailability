@@ -10,7 +10,14 @@ import voluptuous as vol
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.helpers import config_validation as cv
 
-from .const import DOMAIN, SERVICE_RESET_STATISTICS
+from .const import (
+    CONF_COMBINED_GROUPS,
+    CONF_ENTRY_TYPE,
+    CONF_GROUP_NAME,
+    DOMAIN,
+    ENTRY_TYPE_COMBINED,
+    SERVICE_RESET_STATISTICS,
+)
 from .coordinator import EntityAvailabilityCoordinator
 
 _LOGGER = logging.getLogger(__name__)
@@ -64,22 +71,61 @@ async def async_setup_services(hass: HomeAssistant) -> None:
     def _slug(name: str) -> str:
         return re.sub(r"\s+", "_", name.lower())
 
+    def _combined_members(group: str) -> list[str]:
+        """Member entry ids when `group` is a combined entry's id, name or slug."""
+        entry = hass.config_entries.async_get_entry(group)
+        candidates = (
+            [entry]
+            if entry is not None
+            else [
+                e
+                for e in hass.config_entries.async_entries(DOMAIN)
+                if _slug(e.data.get(CONF_GROUP_NAME, "")) == _slug(group)
+            ]
+        )
+        for e in candidates:
+            if (
+                e.domain == DOMAIN
+                and e.data.get(CONF_ENTRY_TYPE) == ENTRY_TYPE_COMBINED
+            ):
+                return list(e.data.get(CONF_COMBINED_GROUPS, []))
+        return []
+
+    def _direct_match(coordinator: EntityAvailabilityCoordinator, group: str) -> bool:
+        return coordinator.entry.entry_id == group or _slug(
+            coordinator.group_name
+        ) == _slug(group)
+
     def _matches_group(coordinator: EntityAvailabilityCoordinator, group: str) -> bool:
-        coord_slug = _slug(coordinator.group_name)
-        return coordinator.entry.entry_id == group or coord_slug == _slug(group)
+        """Entry id / name / slug match; a combined group's members only when no
+        regular group matches `group` (a regular group of that name wins)."""
+        if _direct_match(coordinator, group):
+            return True
+        if coordinator.entry.entry_id not in _combined_members(group):
+            return False
+        return not any(
+            _direct_match(c, group)
+            for c in hass.data.get(DOMAIN, {}).values()
+            if isinstance(c, EntityAvailabilityCoordinator)
+        )
 
-    def _find_coordinator(group: str):
-        """Find coordinator by group name, slug, or config entry ID.
+    def _find_coordinators(group: str) -> list[EntityAvailabilityCoordinator]:
+        """Coordinators a `group` target resolves to.
 
-        Returns the FIRST matching coordinator. If two groups share the same
-        slug (unlikely but possible), the first one wins.
+        A regular group matched by entry id, name or slug wins (two sharing a
+        slug: the first one). Otherwise a combined group's entry id (what the UI
+        picker passes), name or slug resolves to every loaded member group.
         """
-        for coordinator in hass.data.get(DOMAIN, {}).values():
-            if not isinstance(coordinator, EntityAvailabilityCoordinator):
-                continue
-            if _matches_group(coordinator, group):
-                return coordinator
-        return None
+        coords = [
+            c
+            for c in hass.data.get(DOMAIN, {}).values()
+            if isinstance(c, EntityAvailabilityCoordinator)
+        ]
+        direct = next((c for c in coords if _direct_match(c, group)), None)
+        if direct is not None:
+            return [direct]
+        members = _combined_members(group)
+        return [c for c in coords if c.entry.entry_id in members]
 
     async def handle_suppress(call: ServiceCall) -> None:
         """Handle suppress service call."""
@@ -94,8 +140,8 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 
         if group and not entity_id:
             # Suppress all entities in the named group
-            coordinator = _find_coordinator(group)
-            if coordinator:
+            coordinators = _find_coordinators(group)
+            for coordinator in coordinators:
                 for eid in coordinator.monitored_entities:
                     coordinator.suppress_entity(eid, until)
                 coordinator.async_set_updated_data(coordinator.data)
@@ -104,7 +150,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
                     coordinator.group_name,
                     until.isoformat(),
                 )
-            else:
+            if not coordinators:
                 _LOGGER.warning("Group '%s' not found", group)
             return
 
@@ -136,8 +182,8 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             return
 
         if group and not entity_id:
-            coordinator = _find_coordinator(group)
-            if coordinator:
+            coordinators = _find_coordinators(group)
+            for coordinator in coordinators:
                 for eid in coordinator.monitored_entities:
                     coordinator.suppress_entity(eid, until=None)
                 coordinator.async_set_updated_data(coordinator.data)
@@ -145,7 +191,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
                     "Suppressed all entities in group '%s' indefinitely",
                     coordinator.group_name,
                 )
-            else:
+            if not coordinators:
                 _LOGGER.warning("Group '%s' not found", group)
             return
 
@@ -178,15 +224,15 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 
         if group and not entity_id:
             # Unsuppress all entities in the named group
-            coordinator = _find_coordinator(group)
-            if coordinator:
+            coordinators = _find_coordinators(group)
+            for coordinator in coordinators:
                 for eid in coordinator.monitored_entities:
                     coordinator.unsuppress_entity(eid)
                 coordinator.async_set_updated_data(coordinator.data)
                 _LOGGER.info(
                     "Unsuppressed all entities in group '%s'", coordinator.group_name
                 )
-            else:
+            if not coordinators:
                 _LOGGER.warning("Group '%s' not found", group)
             return
 
@@ -219,14 +265,14 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 
         if group and not entity_id:
             # Reset every entity in the named group
-            coordinator = _find_coordinator(group)
-            if coordinator:
+            coordinators = _find_coordinators(group)
+            for coordinator in coordinators:
                 coordinator.reset_statistics(None)
                 _LOGGER.info(
                     "Reset statistics for all entities in group '%s'",
                     coordinator.group_name,
                 )
-            else:
+            if not coordinators:
                 _LOGGER.warning("Group '%s' not found", group)
             return
 

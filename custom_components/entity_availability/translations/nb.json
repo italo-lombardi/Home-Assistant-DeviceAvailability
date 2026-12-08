@@ -164,7 +164,8 @@
       "already_configured": "En gruppe med dette navnet finnes allerede.",
       "empty_group_name": "Gruppenavnet kan ikke være tomt.",
       "not_enough_groups_selected": "Velg minst to grupper å kombinere.",
-      "no_labels": "Du må velge minst én etikett."
+      "no_labels": "Du må velge minst én etikett.",
+      "no_entities": "Du må velge minst én entitet."
     },
     "abort": {
       "not_enough_groups": "Denne kombinerte gruppen har ikke lenger nok kildegrupper lastet inn. Legg til flere grupper først."

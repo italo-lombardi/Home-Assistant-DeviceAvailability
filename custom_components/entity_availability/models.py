@@ -17,6 +17,9 @@ class DeviceState:
     is_offline: bool = False
     is_degraded: bool = False
     is_stale: bool = False
+    # Last-activity time that tripped the current stale flag (set on the rising
+    # edge, echoed by stale_recovered). Persisted with is_stale across restarts.
+    stale_since: datetime | None = None
     is_low_battery: bool = False
     is_suppressed: bool = False
     is_non_essential: bool = False
@@ -37,6 +40,13 @@ class DeviceState:
     signal_source: str | None = None
     # transition tracker for EVENT_POOR_SIGNAL / EVENT_SIGNAL_OK
     prev_signal_poor: bool = False
+    # True while prev_signal_poor was restored from storage and no signal reading has
+    # arrived yet (transient): skip the edge check so an unavailable sensor right after
+    # boot is not read as a recovery.
+    signal_edge_restored: bool = False
+    # True once any signal reading has been classified (transient). Only the very
+    # first reading seeds instantly; a post-gap re-entry into poor is debounced.
+    signal_seen: bool = False
     # Debounce state for the poor↔non-poor boundary (wall-clock). Transient like
     # signal_source — never persisted (storage serializes buckets only, never
     # DeviceState). signal_pending_poor = the candidate side of an in-flight
@@ -64,8 +74,10 @@ class DeviceState:
     # then books only the remainder [booked_until, now], never re-adding the
     # pre-portion. Keeps offline_since the TRUE physical start (card/display/payload
     # read it) while the reliability counter tracks its own progress. Cleared when
-    # the outage ends. Persisted so a restart mid-post-suppression outage doesn't
-    # re-book the pre-portion.
+    # the outage ends. Also set (as a fence) when suppression ends with no outage
+    # open, so an outage that began while suppressed books only post-suppression
+    # time. Persisted so a restart mid-post-suppression outage doesn't re-book the
+    # pre-portion.
     reliability_booked_until: datetime | None = None
 
 

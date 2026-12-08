@@ -164,7 +164,8 @@
             "empty_group_name": "Group name cannot be empty.",
             "not_enough_groups_selected": "Select at least two groups to combine.",
             "already_configured": "A group with this name already exists.",
-            "no_labels": "You must select at least one label."
+            "no_labels": "You must select at least one label.",
+            "no_entities": "You must select at least one entity."
         },
         "abort": {
             "not_enough_groups": "This combined group no longer has enough source groups loaded. Add more groups first."

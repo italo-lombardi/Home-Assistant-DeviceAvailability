@@ -28,6 +28,41 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .coordinator import EntityAvailabilityCoordinator
 
+# Unrecorded summary attrs (per-group and combined) that change only on a
+# transition or a config/name edit — ids/timestamps/names, never drifting
+# readings. Folded back into the write-dedup compare so a swap that keeps every
+# count flat (A recovers as B goes offline) or a rename still publishes.
+TRANSITION_KEYS = (
+    "offline_entities",
+    "offline_entities_non_essential",
+    "stale_entities",
+    "stale_entities_non_essential",
+    "low_battery_entities",
+    "low_battery_entities_non_essential",
+    "poor_signal_entities",
+    "poor_signal_entities_non_essential",
+    # ponytail: ok_signal_entities left out — good/ok has no hysteresis, so a
+    # reading hovering at that edge would write every tick (display-only list).
+    "non_essential_entities",
+    "non_essential_rows",
+    "entities",
+    "entities_collapsed",
+    "row_entity_ids",
+    "display_names",
+    "offline_since",
+    "suppressed_until",
+)
+
+
+def transition_sig(attrs: dict[str, Any]) -> tuple:
+    """Hashable-free, order-stable signature of the TRANSITION_KEYS present."""
+    return tuple(
+        (k, tuple(sorted(v.items())) if isinstance(v, dict) else tuple(v))
+        for k in TRANSITION_KEYS
+        if (v := attrs.get(k)) is not None
+    )
+
+
 _UNSET: Any = object()
 
 

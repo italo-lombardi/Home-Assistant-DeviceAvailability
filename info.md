@@ -6,7 +6,7 @@ Monitor entity availability across your Home Assistant setup. Track offline enti
 
 - Multi-group support — organize entities by function (Security, Climate, Media, etc.)
 - Combined groups — merge multiple groups into a single aggregate sensor set for cross-group automations; combined events include a `source_groups` list so automations know which home group an entity belongs to
-- **Non-Essential entity tier** — mark entities as non-essential when creating or editing a group. They appear on the card but are excluded from all KPIs and alerts. Perfect for devices expected to be offline (TV in standby, seasonal sensor) without needing a separate group. Enable the `show_non_essential_stats` card option to see their status on the dashboard.
+- **Non-Essential entity tier** — mark entities as non-essential when creating or editing a group. They appear on the card but are excluded from KPIs, counts and problem sensors (the group still fires events for them; combined groups do not relay them). Perfect for devices expected to be offline (TV in standby, seasonal sensor) without needing a separate group. Enable the `show_non_essential_stats` card option to see their status on the dashboard.
 - Configurable bad states — define which states count as offline (`unavailable`, `unknown`, or custom)
 - Cooldown timer — ignore brief blips before marking an entity offline
 - Availability % sensors — track uptime over today (calendar day), 24-hour, 3-day, 5-day, and 7-day windows (5-minute buckets)
@@ -19,7 +19,7 @@ Monitor entity availability across your Home Assistant setup. Track offline enti
 - Area sensors — four sensors per group: Affected Areas Count, Affected Areas, Areas Recently Offline, Areas Recently Recovered
 - Degraded entity detection — flag entities with low battery, stale data, or poor signal
 - Group Summary sensor — total, online, offline, suppressed, non_essential counts + full entity list
-- Maintenance/suppression mode — suppress individual entities or entire groups. Card shows three action buttons: **Suppress All** (offline + stale + poor signal), **Suppress Offline** (offline only), **Unsuppress All**. Works on both regular and combined groups.
+- Maintenance/suppression mode — suppress individual entities or entire groups. Card shows three action buttons: **Suppress All** (offline + stale + poor signal + low battery), **Suppress Offline** (offline only), **Unsuppress All**. Works on both regular and combined groups.
 - Any Offline binary sensor (Problem class) — triggers automations when entities go offline
 - Named automation triggers (HA 2025.11+) — all 8 bus events (offline, recovered, low/ok battery, stale, stale-recovered, poor/ok signal) exposed as UI-discoverable triggers, each optionally scoped to a single group
 - Custom Lovelace card — dashboard-style display with status icon, stats, availability bars, entity list, and visual editor; supports both regular and combined groups

@@ -14,13 +14,15 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .combined_sensor import CombinedSubscriptionMixin, _apply_ne_override
+from .combined_sensor import (
+    CombinedSensorBase,
+    CombinedSubscriptionMixin,
+)
 from .const import (
     CONF_COMBINED_GROUPS,
     CONF_COMBINED_GROUPS_OVERRIDES,
     CONF_GROUP_NAME,
     DOMAIN,
-    NE_OVERRIDE_KEEP,
 )
 from .write_dedup import WriteDedupMixin
 
@@ -60,6 +62,14 @@ class CombinedGroupAnyOfflineBinarySensor(
     def _ea_current_value(self) -> Any:
         return self.is_on
 
+    # Reuse the combined sensors' shared, collapsed device map so these attrs
+    # match the combined offline_count sensor (one row per collapsed device).
+    _dm_store = CombinedSensorBase._dm_store
+    _build_device_map = CombinedSensorBase._build_device_map
+    _device_map_cached = CombinedSensorBase._device_map_cached
+    _device_map_of = CombinedSensorBase._device_map_of
+    _collapsed_match = CombinedSensorBase.__dict__["_collapsed_match"]
+
     def __init__(
         self,
         hass: HomeAssistant,
@@ -73,6 +83,8 @@ class CombinedGroupAnyOfflineBinarySensor(
         self._entry = entry
         self._combined_entry_ids = combined_entry_ids
         self._ne_overrides: dict[str, str] = ne_overrides or {}
+        self._dm_full_cache: tuple[dict, dict, dict] | None = None
+        self._dm_rk_groups: dict[str, set[str]] = {}
         self._attr_unique_id = f"{entry.entry_id}_combined_any_offline"
         self.entity_id = (
             f"binary_sensor.entity_availability_combined_{group_slug}_any_offline"
@@ -102,36 +114,30 @@ class CombinedGroupAnyOfflineBinarySensor(
         """Return False when all source coordinators have been unloaded."""
         return len(self._active_coordinators()) > 0
 
+    def _offline_rows(self) -> list[str]:
+        """Collapsed combined rows with an offline, unsuppressed essential entity."""
+        merged, rep_of, _ = self._device_map_cached(self._active_coordinators())
+        return self._collapsed_match(
+            merged,
+            rep_of,
+            lambda d: d.is_offline and not d.is_suppressed and not d.is_non_essential,
+        )
+
     @property
     def is_on(self) -> bool:
-        """Return True if any non-suppressed, non-essential entity across all groups is offline."""
-        for coord in self._active_coordinators():
-            ne_mode = self._ne_overrides.get(coord.entry.entry_id, NE_OVERRIDE_KEEP)
-            for device_raw in coord.device_states.values():
-                device = _apply_ne_override(device_raw, ne_mode)
-                if (
-                    not device.is_suppressed
-                    and not device.is_non_essential
-                    and device.is_offline
-                ):
-                    return True
-        return False
+        """Return True if any non-suppressed, essential entity across all groups is offline.
+
+        Reads the same merged rows as the attributes and the combined offline_count.
+        """
+        return bool(self._offline_rows())
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return offline entity details across all groups."""
-        offline_entities = [
-            d.entity_id
-            for coord in self._active_coordinators()
-            for d_raw in coord.device_states.values()
-            for d in (
-                _apply_ne_override(
-                    d_raw,
-                    self._ne_overrides.get(coord.entry.entry_id, NE_OVERRIDE_KEEP),
-                ),
-            )
-            if d.is_offline and not d.is_suppressed and not d.is_non_essential
-        ]
+        # Same collapsed rows + entity_id dedup as the combined offline_count.
+        merged = self._device_map_cached(self._active_coordinators())[0]
+        rows = self._offline_rows()
+        offline_entities = list(dict.fromkeys(merged[rk].entity_id for rk in rows))
         return {
             "offline_entities": offline_entities,
             "offline_count": len(offline_entities),
