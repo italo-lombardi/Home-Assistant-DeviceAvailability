@@ -164,7 +164,8 @@
       "already_configured": "Een groep met deze naam bestaat al.",
       "empty_group_name": "Groepsnaam mag niet leeg zijn.",
       "not_enough_groups_selected": "Selecteer minstens twee groepen om te combineren.",
-      "no_labels": "Je moet minstens één label selecteren."
+      "no_labels": "Je moet minstens één label selecteren.",
+      "no_entities": "Je moet minstens één entiteit selecteren."
     },
     "abort": {
       "not_enough_groups": "Deze gecombineerde groep heeft niet meer genoeg brongroepen geladen. Voeg eerst meer groepen toe."

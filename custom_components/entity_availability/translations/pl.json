@@ -164,7 +164,8 @@
       "already_configured": "Grupa o tej nazwie już istnieje.",
       "empty_group_name": "Nazwa grupy nie może być pusta.",
       "not_enough_groups_selected": "Wybierz co najmniej dwie grupy do połączenia.",
-      "no_labels": "Musisz wybrać co najmniej jedną etykietę."
+      "no_labels": "Musisz wybrać co najmniej jedną etykietę.",
+      "no_entities": "Musisz wybrać co najmniej jedną encję."
     },
     "abort": {
       "not_enough_groups": "Ta grupa zbiorcza nie ma już wystarczającej liczby załadowanych grup źródłowych. Najpierw dodaj więcej grup."

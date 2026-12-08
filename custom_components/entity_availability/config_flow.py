@@ -626,6 +626,8 @@ class EntityAvailabilityOptionsFlow(OptionsFlow):
                 errors[CONF_ENTITIES] = "duplicate_entities"
             elif is_label and not labels:
                 errors[CONF_LABELS] = "no_labels"
+            elif not is_label and not monitored_raw and not non_essential_raw:
+                errors[CONF_ENTITIES] = "no_entities"
             elif user_input.get(CONF_COLLAPSE_DEVICES) and not user_input.get(
                 CONF_USE_DEVICE_NAMES
             ):

@@ -164,7 +164,8 @@
       "already_configured": "Grupa ar šādu nosaukumu jau eksistē.",
       "empty_group_name": "Grupas nosaukums nedrīkst būt tukšs.",
       "not_enough_groups_selected": "Izvēlieties vismaz divas grupas apvienošanai.",
-      "no_labels": "Jums jāizvēlas vismaz viena iezīme."
+      "no_labels": "Jums jāizvēlas vismaz viena iezīme.",
+      "no_entities": "Jums jāizvēlas vismaz viena entitāte."
     },
     "abort": {
       "not_enough_groups": "Šajā apvienotajā grupā vairs nav pietiekami daudz avota grupu. Vispirms pievienojiet vairāk grupu."

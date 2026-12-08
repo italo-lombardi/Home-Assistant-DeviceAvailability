@@ -164,7 +164,8 @@
       "already_configured": "Tällä nimellä on jo olemassa ryhmä.",
       "empty_group_name": "Ryhmän nimi ei voi olla tyhjä.",
       "not_enough_groups_selected": "Valitse vähintään kaksi ryhmää yhdistettäväksi.",
-      "no_labels": "Sinun täytyy valita vähintään yksi tunniste."
+      "no_labels": "Sinun täytyy valita vähintään yksi tunniste.",
+      "no_entities": "Sinun täytyy valita vähintään yksi entiteetti."
     },
     "abort": {
       "not_enough_groups": "Tässä yhdistetyssä ryhmässä ei ole enää tarpeeksi lähderyhmäjä ladattuna. Lisää ensin lisää ryhmiä."

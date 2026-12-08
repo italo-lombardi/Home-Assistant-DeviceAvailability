@@ -164,7 +164,8 @@
       "already_configured": "Skupina s týmto názvom už existuje.",
       "empty_group_name": "Názov skupiny nesmie byť prázdny.",
       "not_enough_groups_selected": "Vyberte aspoň dve skupiny na kombinovanie.",
-      "no_labels": "Musíte vybrať aspoň jeden štítok."
+      "no_labels": "Musíte vybrať aspoň jeden štítok.",
+      "no_entities": "Musíte vybrať aspoň jednu entitu."
     },
     "abort": {
       "not_enough_groups": "Táto kombinovaná skupina už nemá dostatok načítaných zdrojových skupín. Najprv pridajte ďalšie skupiny."

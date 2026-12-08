@@ -164,7 +164,8 @@
       "already_configured": "已存在同名組。",
       "empty_group_name": "組名不得為空。",
       "not_enough_groups_selected": "至少選擇兩個組進行合併。",
-      "no_labels": "必須至少選擇一個標籤。"
+      "no_labels": "必須至少選擇一個標籤。",
+      "no_entities": "必須至少選擇一個實體。"
     },
     "abort": {
       "not_enough_groups": "此合併組的來源組數量不足。請先新增更多組。"
