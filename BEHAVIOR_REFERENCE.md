@@ -41,7 +41,9 @@ chosen when the group is created:
   (union, not intersection). Members = every entity carrying any selected
   monitor-label **directly**, plus every entity belonging to a **device** that
   carries one, deduped. The set is re-resolved **live**: tag an entity or device
-  and it joins within a short debounce (seconds); untag it and it leaves. No
+  and it joins within a short debounce (seconds); untag it and it leaves. Renaming,
+  disabling or re-enabling a labelled entity, or moving it to another device, also
+  re-resolves the set (a renamed entity keeps its place under its new id). No
   restart, no re-save. The **Non-Essential Labels** field adds further members
   that are monitored but flagged non-essential — an entity carrying any
   non-essential label joins even if it carries none of the monitor-labels (same

@@ -92,6 +92,8 @@ _LOGGER = logging.getLogger(__name__)
 # 0.5s covers real protocol flap windows (Zigbee/Z-Wave/WiFi all settle within 1s)
 # without adding perceptible latency. False-alarm filtering is handled separately
 # by the cooldown setting, so debounce only needs to batch burst events.
+# Registry "update" change keys that can alter label-group membership.
+_MEMBERSHIP_CHANGE_KEYS = frozenset({"labels", "entity_id", "disabled_by", "device_id"})
 _STATE_CHANGE_DEBOUNCE = 0.5  # seconds
 
 # Persist availability data at most once per this interval (wall-clock). The
@@ -1139,11 +1141,13 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
         the entity- and device-registry UPDATE payloads carry a ``changes`` dict, so an
         'update' that does not touch ``labels`` is skipped cheaply (it can't change
         membership). create/remove carry no changes dict and always re-resolve (a new
-        or removed entity/device may join or leave the label set). A non-label device
-        edit (rename, area change) therefore no longer triggers a re-resolve.
+        or removed entity/device may join or leave the label set). An entity rename,
+        enable/disable or device reassignment also changes membership (the monitored
+        id, or whether a disabled entity is resolved at all), so those re-resolve
+        too; a plain name or area edit does not.
         """
-        if event.data.get("action") == "update" and "labels" not in event.data.get(
-            "changes", {}
+        if event.data.get("action") == "update" and not (
+            _MEMBERSHIP_CHANGE_KEYS & event.data.get("changes", {}).keys()
         ):
             return
         if self._label_refresh_timer is not None:

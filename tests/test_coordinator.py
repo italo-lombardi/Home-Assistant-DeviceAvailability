@@ -9323,6 +9323,18 @@ async def test_handle_registry_update_filters_and_debounces(hass: HomeAssistant)
     coord._label_refresh_timer()  # cancel before the next assertions
     coord._label_refresh_timer = None
 
+    # Membership-changing keys (rename, enable/disable, device reassignment) arm it.
+    for key in ("entity_id", "disabled_by", "device_id"):
+        coord._handle_registry_update(
+            Event(
+                er.EVENT_ENTITY_REGISTRY_UPDATED,
+                {"action": "update", "entity_id": "x", "changes": {key: None}},
+            )
+        )
+        assert coord._label_refresh_timer is not None, key
+        coord._label_refresh_timer()
+        coord._label_refresh_timer = None
+
     # A non-label DEVICE update (e.g. rename/area) is ALSO ignored — the filter
     # applies to device events too, not just entity events.
     coord._handle_registry_update(
@@ -9356,6 +9368,68 @@ async def test_handle_registry_update_filters_and_debounces(hass: HomeAssistant)
     first.assert_called_once()  # prior timer cancelled
     assert coord._label_refresh_timer is not None
     coord._label_refresh_timer()  # cleanup: cancel the real timer
+
+
+async def _label_registry_setup(hass: HomeAssistant):
+    from homeassistant.helpers import entity_registry as er
+    from homeassistant.helpers import label_registry as lr
+
+    lbl = lr.async_get(hass).async_create("K").label_id
+    ent_reg = er.async_get(hass)
+    MockConfigEntry(domain=DOMAIN, entry_id="r", title="R").add_to_hass(hass)
+    for o in ("kitchen", "other"):
+        e = ent_reg.async_get_or_create("light", "test", o, suggested_object_id=o)
+        ent_reg.async_update_entity(e.entity_id, labels={lbl})
+    coord = _make_label_group(hass, [lbl])
+    coord._setup_registry_listeners()
+    assert sorted(coord.monitored_entities) == ["light.kitchen", "light.other"]
+    return coord, ent_reg
+
+
+async def _settle_label_refresh(hass: HomeAssistant) -> None:
+    from homeassistant.util import dt as dt_util
+    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+    await hass.async_block_till_done()
+    with (
+        patch.object(
+            EntityAvailabilityCoordinator,
+            "async_request_refresh",
+            new_callable=AsyncMock,
+        ),
+        patch.object(
+            EntityAvailabilityCoordinator, "_async_save_storage", new_callable=AsyncMock
+        ),
+    ):
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=2))
+        await hass.async_block_till_done()
+
+
+async def test_label_group_follows_entity_rename(hass: HomeAssistant):
+    """A10: renaming a labelled entity re-resolves membership (the old id would stay
+    monitored and report offline forever).
+
+    MUTATION: filter registry updates on "labels" only -> red.
+    """
+    coord, ent_reg = await _label_registry_setup(hass)
+    ent_reg.async_update_entity("light.kitchen", new_entity_id="light.kitchen_main")
+    await _settle_label_refresh(hass)
+    assert sorted(coord.monitored_entities) == ["light.kitchen_main", "light.other"]
+
+
+async def test_label_group_follows_entity_disable(hass: HomeAssistant):
+    """A10: disabling a labelled entity drops it from the group.
+
+    MUTATION: drop "disabled_by" from _MEMBERSHIP_CHANGE_KEYS -> red.
+    """
+    from homeassistant.helpers import entity_registry as er
+
+    coord, ent_reg = await _label_registry_setup(hass)
+    ent_reg.async_update_entity(
+        "light.kitchen", disabled_by=er.RegistryEntryDisabler.USER
+    )
+    await _settle_label_refresh(hass)
+    assert sorted(coord.monitored_entities) == ["light.other"]
 
 
 async def test_reresolve_membership_no_change_is_noop(hass: HomeAssistant):

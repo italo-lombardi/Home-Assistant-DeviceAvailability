@@ -91,7 +91,7 @@ Choose whether to monitor a group of entities or combine existing groups.
 
 ### Step 2c: Create Label Group (Monitor by label path)
 
-Membership is driven by Home Assistant **labels** instead of a hand-picked list. Every entity carrying a selected label — directly, or through its **device** — is monitored, and the set updates automatically within seconds as you tag or untag entities and devices. No restart or re-save needed.
+Membership is driven by Home Assistant **labels** instead of a hand-picked list. Every entity carrying a selected label — directly, or through its **device** — is monitored, and the set updates automatically within seconds as you tag or untag entities and devices (renaming or disabling a labelled entity is picked up too). No restart or re-save needed.
 
 | Field | Description |
 |-------|-------------|
