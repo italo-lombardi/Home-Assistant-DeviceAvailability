@@ -7027,7 +7027,9 @@ for e in cfg['data']['entries']:
                 # re-aggregation) landing inside the churn window makes one attempt
                 # inconclusive (~1 in 7 on the --all fixture). Re-run the whole
                 # quiesce+churn window; a genuine dedup break advances EVERY
-                # attempt, an unrelated driver rarely repeats. 3 tries ≈ 1/340.
+                # attempt, an unrelated driver rarely repeats. 3 tries ≈ 1/340 if
+                # attempts are independent (a persistently busy fixture correlates
+                # them). Cost: ~2.5-4 min per retry, worst case ~11.5 min total.
                 for _ec89_try in range(3):
                     q_deadline = time.time() + max(
                         WAIT_FOR_TIMEOUT, quiesce_need + 3 * SCAN_INTERVAL_S
@@ -7134,7 +7136,7 @@ for e in cfg['data']['entries']:
                             True,
                             True,
                             f"combined last_updated frozen at {combined_lu0} across "
-                            f"churn (real spurious-write guard = unit test "
+                            f"churn, attempt {_ec89_try + 1}/3 (real spurious-write guard = unit test "
                             f"test_combined_attr_churn_does_not_write)",
                         )
                         break
