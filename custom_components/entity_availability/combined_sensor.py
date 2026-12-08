@@ -24,7 +24,6 @@ from .const import (
     CONF_COMBINED_GROUPS,
     CONF_COMBINED_GROUPS_OVERRIDES,
     CONF_GROUP_NAME,
-    CONF_SIGNAL_ENTITY_MAP,
     CONF_STALENESS_THRESHOLD,
     CONF_USE_DEVICE_NAMES,
     DEFAULT_BAD_STATES,
@@ -426,7 +425,7 @@ class CombinedSensorBase(CombinedSubscriptionMixin, WriteDedupMixin, SensorEntit
             udn = coord.entry.data.get(CONF_USE_DEVICE_NAMES, False)
             collapse_active = coord.collapse_active
             battery_map = coord.entry.data.get(CONF_BATTERY_ENTITY_MAP, {})
-            signal_map = coord.entry.data.get(CONF_SIGNAL_ENTITY_MAP, {})
+            signal_map = coord.signal_map  # live map (label groups auto-build it)
             bad_states = tuple(
                 sorted(coord.entry.data.get(CONF_BAD_STATES, DEFAULT_BAD_STATES))
             )
