@@ -24,6 +24,8 @@ from .const import (
     CONF_COMBINED_GROUPS,
     CONF_COMBINED_GROUPS_OVERRIDES,
     CONF_GROUP_NAME,
+    CONF_SIGNAL_ENABLED,
+    CONF_SIGNAL_ENTITY_MAP,
     CONF_STALENESS_THRESHOLD,
     CONF_USE_DEVICE_NAMES,
     DEFAULT_BAD_STATES,
@@ -425,7 +427,14 @@ class CombinedSensorBase(CombinedSubscriptionMixin, WriteDedupMixin, SensorEntit
             udn = coord.entry.data.get(CONF_USE_DEVICE_NAMES, False)
             collapse_active = coord.collapse_active
             battery_map = coord.entry.data.get(CONF_BATTERY_ENTITY_MAP, {})
-            signal_map = coord.signal_map  # live map (label groups auto-build it)
+            # Label groups auto-build their signal map at runtime (not in entry.data);
+            # use it only while signal monitoring is on, else the stored map, so a
+            # signal-off label group still merges with an identical static group.
+            signal_map = (
+                coord.signal_map
+                if coord.entry.data.get(CONF_SIGNAL_ENABLED, False)
+                else coord.entry.data.get(CONF_SIGNAL_ENTITY_MAP, {})
+            )
             bad_states = tuple(
                 sorted(coord.entry.data.get(CONF_BAD_STATES, DEFAULT_BAD_STATES))
             )
@@ -938,7 +947,12 @@ class CombinedGroupSensor(CombinedSensorBase):
                 entity_id, cat, owner_entry_ids, src_entry_id
             )
             if event_name in _RELAY_RISING:
-                if not merged_bad or (key in self._relay_open and other_bad):
+                if not merged_bad:
+                    # Remember the edge was seen so this owner's later recovery
+                    # is not relayed as an orphan `recovered` without an `offline`.
+                    self._relay_seen.add(key)
+                    return
+                if key in self._relay_open and other_bad:
                     return
                 self._relay_open.add(key)
             else:

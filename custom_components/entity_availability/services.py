@@ -91,12 +91,22 @@ async def async_setup_services(hass: HomeAssistant) -> None:
                 return list(e.data.get(CONF_COMBINED_GROUPS, []))
         return []
 
+    def _direct_match(coordinator: EntityAvailabilityCoordinator, group: str) -> bool:
+        return coordinator.entry.entry_id == group or _slug(
+            coordinator.group_name
+        ) == _slug(group)
+
     def _matches_group(coordinator: EntityAvailabilityCoordinator, group: str) -> bool:
-        coord_slug = _slug(coordinator.group_name)
-        return (
-            coordinator.entry.entry_id == group
-            or coord_slug == _slug(group)
-            or coordinator.entry.entry_id in _combined_members(group)
+        """Entry id / name / slug match; a combined group's members only when no
+        regular group matches `group` (a regular group of that name wins)."""
+        if _direct_match(coordinator, group):
+            return True
+        if coordinator.entry.entry_id not in _combined_members(group):
+            return False
+        return not any(
+            _direct_match(c, group)
+            for c in hass.data.get(DOMAIN, {}).values()
+            if isinstance(c, EntityAvailabilityCoordinator)
         )
 
     def _find_coordinators(group: str) -> list[EntityAvailabilityCoordinator]:
@@ -111,14 +121,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             for c in hass.data.get(DOMAIN, {}).values()
             if isinstance(c, EntityAvailabilityCoordinator)
         ]
-        direct = next(
-            (
-                c
-                for c in coords
-                if c.entry.entry_id == group or _slug(c.group_name) == _slug(group)
-            ),
-            None,
-        )
+        direct = next((c for c in coords if _direct_match(c, group)), None)
         if direct is not None:
             return [direct]
         members = _combined_members(group)

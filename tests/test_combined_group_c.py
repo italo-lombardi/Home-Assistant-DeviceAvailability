@@ -202,3 +202,72 @@ async def test_services_target_combined_group_by_name(hass) -> None:
         DOMAIN, "suppress_indefinitely", {"group": "Alpha"}, blocking=True
     )
     assert c1._suppressed == {"switch.a": None}
+
+
+def _shared_pair(mock_hass, b_offline: bool, a_offline: bool = False):
+    """Two same-config member groups sharing SHARED; returns (combined, [ca, cb])."""
+    ga = _group("g_a", "Alpha", [SHARED])
+    gb = _group("g_b", "Beta", [SHARED])
+    combined = _combined("c_sh", "C", ["g_a", "g_b"])
+    ca = _coord(
+        mock_hass, ga, {SHARED: DeviceState(entity_id=SHARED, is_offline=a_offline)}
+    )
+    cb = _coord(
+        mock_hass, gb, {SHARED: DeviceState(entity_id=SHARED, is_offline=b_offline)}
+    )
+    mock_hass.data[DOMAIN] = {"g_a": ca, "g_b": cb}
+    _store(mock_hass, "c_sh")
+    return combined, [ca, cb]
+
+
+def test_any_offline_state_matches_its_attrs_and_count(mock_hass) -> None:
+    """Review: the binary's is_on reads the same merged rows as its attributes and the
+    offline_count sensor (a shared entity offline only in the non-merged member group is
+    not offline in the combined view).
+
+    MUTATION: scan raw coord.device_states in is_on again -> is_on True, red.
+    """
+    from custom_components.entity_availability.combined_binary_sensor import (
+        CombinedGroupAnyOfflineBinarySensor,
+    )
+
+    combined, coords = _shared_pair(mock_hass, b_offline=True)
+    b = CombinedGroupAnyOfflineBinarySensor(
+        mock_hass, combined, "C", "c", ["g_a", "g_b"]
+    )
+    attrs = b.extra_state_attributes
+    assert attrs["offline_count"] == 0 and attrs["offline_entities"] == []
+    assert b.is_on is False
+    coords[0].device_states[SHARED].is_offline = True
+    coords[0]._collapse_generation += 1
+    assert b.is_on is True and b.extra_state_attributes["offline_count"] == 1
+
+
+async def test_services_regular_group_name_wins_over_combined_for_entity_scope(
+    hass,
+) -> None:
+    """Review: with a regular group and a combined group sharing a name, an
+    entity-scoped action acts on the regular group only (README: the regular group
+    wins).
+
+    MUTATION: union the combined members into _matches_group again -> red.
+    """
+    hass.states.async_set("switch.a", "on")
+    hass.states.async_set("switch.c", "on")
+    entries = (
+        _group("g1", "Alpha", ["switch.a"]),
+        _group("g2", "Beta", ["switch.a"]),
+        _group("g3", "Combo", ["switch.c"]),
+        _combined("cmb", "Combo", ["g1", "g2"]),
+    )
+    for e in entries:
+        e.add_to_hass(hass)
+    assert await hass.config_entries.async_setup("g1")
+    await hass.async_block_till_done()
+    c1, c2 = hass.data[DOMAIN]["g1"], hass.data[DOMAIN]["g2"]
+    c1.suppress_entity("switch.a")
+    c2.suppress_entity("switch.a")
+    await hass.services.async_call(
+        DOMAIN, "unsuppress", {"entity_id": "switch.a", "group": "Combo"}, blocking=True
+    )
+    assert "switch.a" in c1._suppressed and "switch.a" in c2._suppressed

@@ -4846,3 +4846,24 @@ async def test_relay_drops_event_from_ineligible_owner(
     fire("entity_availability_offline", "entry_b")
     await mock_hass.async_block_till_done()
     assert relayed(off) == []
+
+
+async def test_relay_no_orphan_recovered_for_dropped_going_bad(
+    mock_hass, combined_entry, coordinators
+) -> None:
+    """Review: a going-bad event dropped because the merged row is not bad must not let
+    that owner's later recovery through as a `recovered` with no preceding `offline`.
+
+    MUTATION: drop the `_relay_seen.add(key)` before the early return -> red.
+    """
+    _, fire, off, rec, relayed = await _relay_pair(
+        mock_hass, combined_entry, coordinators
+    )
+    b = coordinators[1]._device_states["binary_sensor.b1"]
+    b.is_offline = True  # merged row is entry_a's (online) state
+    fire("entity_availability_offline", "entry_b")
+    await mock_hass.async_block_till_done()
+    b.is_offline = False
+    fire("entity_availability_recovered", "entry_b")
+    await mock_hass.async_block_till_done()
+    assert relayed(off) == [] and relayed(rec) == []

@@ -4,13 +4,15 @@ A label member's signal map is auto-detected at runtime and never stored in
 entry.data, so the combined fingerprint read {} for it and split an entity shared
 with a static group of identical config into two rows.
 
-MUTATION: read entry.data[CONF_SIGNAL_ENTITY_MAP] in _device_map_of -> 2 rows, red.
+MUTATION: read entry.data[CONF_SIGNAL_ENTITY_MAP] in _device_map_of -> 2 rows (signal on);
+always read coord.signal_map -> 2 rows (signal off), red.
 """
 
 from __future__ import annotations
 
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import label_registry as lr
@@ -27,6 +29,7 @@ from custom_components.entity_availability.const import (
     CONF_ENTRY_TYPE,
     CONF_GROUP_NAME,
     CONF_LABELS,
+    CONF_SIGNAL_ENABLED,
     CONF_SIGNAL_ENTITY_MAP,
     DEFAULT_AVAILABILITY_WINDOWS,
     DEFAULT_BAD_STATES,
@@ -42,8 +45,9 @@ from custom_components.entity_availability.coordinator import (
 from custom_components.entity_availability.models import DeviceState
 
 
+@pytest.mark.parametrize("signal_on", [True, False])
 async def test_label_member_live_signal_map_merges_shared_row(
-    hass: HomeAssistant,
+    hass: HomeAssistant, signal_on: bool
 ) -> None:
     lbl = lr.async_get(hass).async_create("L").label_id
     ent = er.async_get(hass).async_get_or_create(
@@ -56,6 +60,7 @@ async def test_label_member_live_signal_map_merges_shared_row(
         CONF_BATTERY_THRESHOLD: DEFAULT_BATTERY_THRESHOLD,
         CONF_BATTERY_ENTITY_MAP: {},
         CONF_AVAILABILITY_WINDOWS: DEFAULT_AVAILABILITY_WINDOWS,
+        CONF_SIGNAL_ENABLED: signal_on,
     }
     lg = MockConfigEntry(
         domain=DOMAIN,
@@ -85,12 +90,14 @@ async def test_label_member_live_signal_map_merges_shared_row(
                 CONF_GROUP_NAME: "SG",
                 CONF_ENTRY_TYPE: ENTRY_TYPE_GROUP,
                 CONF_ENTITIES: ["binary_sensor.x"],
-                CONF_SIGNAL_ENTITY_MAP: dict(cl.signal_map),
+                CONF_SIGNAL_ENTITY_MAP: dict(cl.signal_map) if signal_on else {},
                 **common,
             },
         )
         cs = EntityAvailabilityCoordinator(hass, sg)
-    assert cl.signal_map and cl.signal_map == cs.signal_map
+    assert cl.signal_map  # auto-detected either way
+    if signal_on:
+        assert cl.signal_map == cs.signal_map
     for c in (cl, cs):
         c._device_states = {"binary_sensor.x": DeviceState(entity_id="binary_sensor.x")}
     cb = MockConfigEntry(
