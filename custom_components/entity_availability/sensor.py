@@ -232,6 +232,7 @@ class OfflineCountSensor(DedupCoordinatorSensor):
             )
         )
 
+    # ponytail: per-entity attrs are documented API (README); >~85 offline exceeds recorder 16KB, defer
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return per-device offline status."""

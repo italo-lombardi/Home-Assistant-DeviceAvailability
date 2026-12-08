@@ -19,7 +19,7 @@ Monitor entity availability across your Home Assistant setup. Track offline enti
 - Area sensors — four sensors per group: Affected Areas Count, Affected Areas, Areas Recently Offline, Areas Recently Recovered
 - Degraded entity detection — flag entities with low battery, stale data, or poor signal
 - Group Summary sensor — total, online, offline, suppressed, non_essential counts + full entity list
-- Maintenance/suppression mode — suppress individual entities or entire groups. Card shows three action buttons: **Suppress All** (offline + stale + poor signal), **Suppress Offline** (offline only), **Unsuppress All**. Works on both regular and combined groups.
+- Maintenance/suppression mode — suppress individual entities or entire groups. Card shows three action buttons: **Suppress All** (offline + stale + poor signal + low battery), **Suppress Offline** (offline only), **Unsuppress All**. Works on both regular and combined groups.
 - Any Offline binary sensor (Problem class) — triggers automations when entities go offline
 - Named automation triggers (HA 2025.11+) — all 8 bus events (offline, recovered, low/ok battery, stale, stale-recovered, poor/ok signal) exposed as UI-discoverable triggers, each optionally scoped to a single group
 - Custom Lovelace card — dashboard-style display with status icon, stats, availability bars, entity list, and visual editor; supports both regular and combined groups

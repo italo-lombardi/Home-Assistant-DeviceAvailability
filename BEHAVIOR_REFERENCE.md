@@ -82,7 +82,9 @@ name), and `entry_id` (the group's config entry). Beyond those three, each
 event carries the fields in the table. At fire time the coordinator also stamps
 the firing category's `{cat}_count` and `{cat}_entities` onto the payload — a
 snapshot of the group's state in that category at the moment of the transition
-(device-collapsed representatives, non-suppressed, essential only). Use the
+(one matching member per device when collapsed, non-suppressed, essential only). Non-essential entities are left out of that
+snapshot but still fire their own per-group events, so a non-essential entity's
+event can carry e.g. `offline_count: 0`. Use the
 payload count, not the matching sensor: the sensor is written asynchronously
 and may lag a poll.
 
@@ -143,6 +145,14 @@ entity enters a configured bad state (or goes missing)
   when the event fired.
 - **recovered** fires when the entity comes back; `downtime_seconds` is the
   measured outage, and `offline_count`/`offline_entities` already exclude it.
+- **Recorder limit on `offline_count` attributes.** The `offline_count` sensor
+  publishes one top-level attribute per offline entity (`offline`, `since`,
+  `last_recovery`, `last_downtime_seconds`; roughly 200 bytes each). With about
+  85 or more essential entities offline at once in one group, the attributes
+  exceed the recorder's 16 KB limit: HA logs a warning and stores no attribute
+  history for those rows. The count state and the live attributes (read by the
+  card and automations) are unaffected. The layout is documented API, so it is
+  left as is.
 
 ---
 
@@ -187,7 +197,8 @@ flag and stored level on the next refresh, silently: no `battery_ok` event fires
 and `any_low_battery` / `low_battery_count` drop to off / 0.
 
 **Where the level is read from.** Every entity you track gets a battery-mapping
-row when you set the group up, so in practice the mapping is what's read:
+row when you set the group up or save its options, so in practice the mapping is
+what's read:
 
 1. **The mapping you set** (`battery_entity_map`) — always wins, even when the
    entity could report its own battery. A row pointing at a sensor reads that
@@ -195,9 +206,11 @@ row when you set the group up, so in practice the mapping is what's read:
    any other uses its numeric reading). Map an entity to **itself** to read its
    own level. A row left **empty** means "this one has no battery" and skips it.
 
-If an entity somehow has no mapping row at all — only an imported or hand-edited
-config can reach this, never the normal UI — the integration falls back, in
-order, to the first that yields a value:
+If an entity has no mapping row at all, the integration falls back, in order,
+to the first that yields a value. This happens for a label-group member that
+joined after the group's options were last saved (re-open the options to give it
+a row; until then its battery sensor is read on the regular poll, not on its
+state changes), and for an imported or hand-edited config:
 
 2. **The entity itself**, if it's a battery entity (device class `battery`) and
    currently reachable.
@@ -219,8 +232,8 @@ cannot suggest them. For those, map the entity to **itself** (step 1 then reads
 its own state/attributes): leaving the box empty does **not** fall back to
 steps 2–3, because the UI writes a row for every tracked entity and an empty row
 means "no battery" (step 1 returns skip). The runtime fallback chain (steps 2–5)
-is reached only by an entity with **no row at all** — an imported or hand-edited
-config, never the normal UI.
+is reached only by an entity with **no row at all**: a label-group member that
+joined after the options were last saved, or an imported/hand-edited config.
 
 When you **add** a group, each entity's box is pre-filled with that guess when
 one is found (a battery sibling or `sensor.<entity>_battery` companion); when
@@ -443,15 +456,19 @@ on their own; they refresh with the next write.
 A **combined group** aggregates several individual groups into one entry. It
 fires **all eight events** — the same set an individual group fires (offline,
 recovered, low_battery, battery_ok, stale, stale_recovered, poor_signal,
-signal_ok). An automation written for an individual group works **identically**
-on a combined group; only the `entry_id` it matches on differs.
+signal_ok). An automation written for an individual group works the same way
+on a combined group for essential entities; only the `entry_id` it matches on
+differs. A transition is **not** relayed when no owning group monitors the
+entity as essential (after the per-group override) and unsuppressed.
 
 - **Relayed, not re-derived.** The combined group does not re-compute edges. It
   listens on the bus for the eight events, and whenever a **member** individual
   group fires one, it re-fires that same event under the **combined entry's own**
   `entry_id` (and `group` name). The relay runs in the
   `CombinedGroupSensor` (`{entry_id}_combined_summary`), off the sensor's
-  state path — it fires **iff** a member already fired, adding no event volume.
+  state path — it fires only when a member already fired, and only for entities
+  that are essential (after override) and unsuppressed in at least one owning
+  group, so it adds no event volume.
 - **Per-entity fields pass straight through.** `offline_since`,
   `downtime_seconds`, `battery_level`, `stale_since`, `signal_level`,
   `signal_quality` — whatever the member coordinator stamped on the child event
@@ -481,9 +498,12 @@ on a combined group; only the `entry_id` it matches on differs.
   cooldown) is not relayed. With differing settings each member has its own row
   and the first one to go bad is relayed. Only members that monitor the entity
   as essential and unsuppressed count.
-- The payload `entity_id` is the **collapse representative's bare entity_id**
-  string (never the internal `row_key`). Collapse applies when the owning group
-  has both *use device names* and *collapse devices* on.
+- The payload `entity_id` is the bare entity_id of the entity that transitioned,
+  copied unchanged from the member event (never the internal `row_key`). With
+  device collapse on (the owning group has both *use device names* and *collapse
+  devices* on), `{cat}_entities` lists one matching member per device (the first
+  matching member), so the transitioning entity may not appear in it; match by
+  device, not by `entity_id in {cat}_entities`.
 
 **Live member tracking.** Combined entities are push-updated by their member
 groups' coordinators — they are not polled. Editing a member group's options

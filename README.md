@@ -31,7 +31,7 @@ Monitor entity availability in Home Assistant. Track offline entities, availabil
 - **Device name display** -- optionally show the HA device name instead of entity friendly name in offline/recovered sensor states
 - **Indefinite suppression** -- suppress an entity with no expiry via `suppress_indefinitely`
 - **Maintenance/suppression mode** -- temporarily exclude entities from monitoring
-- **Non-Essential entity level** -- mark entities as non-essential: shown on the card but excluded from KPIs (offline count, availability %, MTBF, MTTR) and alerts; useful for expected-offline devices (TV in standby, printer off between jobs) without needing a separate group
+- **Non-Essential entity level** -- mark entities as non-essential: shown on the card but excluded from KPIs (offline count, availability %, MTBF, MTTR) and problem sensors (individual groups still fire their bus events for them; combined groups do not relay them); useful for expected-offline devices (TV in standby, printer off between jobs) without needing a separate group
 - **Signal strength monitoring** -- optional per-group feature (disabled by default). Bind a signal sensor and select the network type for each entity. Supported protocols: Wi-Fi, Zigbee (LQI and RSSI/dBm), Z-Wave, Bluetooth, Thread, LTE/4G, 5G, LoRaWAN, Percentage (0–100%), Generic/RSSI. Auto-detects sensors via `SIGNAL_STRENGTH` device class or naming conventions (`*_linkquality` for Z2MQTT, `*_signal_strength` for BLE, `*_rssi`, `*_lqi`, `*_signal`). Fires `entity_availability_poor_signal` / `entity_availability_signal_ok` events.
 - **Custom Lovelace card** -- traffic-light status display with at-a-glance health overview
 - **Reliability Table card** -- a companion card showing a per-entity table (offline events, MTBF, MTTR, availability % per window) straight from the always-enabled Group Summary sensor — no need to enable the diagnostic MTBF/MTTR sensors
@@ -85,7 +85,7 @@ Choose whether to monitor a group of entities or combine existing groups.
 |-------|-------------|
 | Group Name | A descriptive name for this group (e.g., "Security Cameras") |
 | Entities to Monitor | Select the entities you want to fully monitor (included in all KPIs and alerts) |
-| Non-Essential entities | *(optional)* Entities shown on the card and counted in totals, but excluded from all KPIs (offline count, availability %, MTBF, MTTR) and never trigger alerts. Useful for devices where downtime is acceptable — a TV, a printer, a seasonal device. At least one entity in either field is required. |
+| Non-Essential entities | *(optional)* Entities shown on the card and counted in totals, but excluded from all KPIs (offline count, availability %, MTBF, MTTR) and problem sensors (individual groups still fire bus events for them; combined groups do not relay them). Useful for devices where downtime is acceptable — a TV, a printer, a seasonal device. At least one entity in either field is required. |
 
 ![Step 2a: Create Entity Group](assets/01_create_entity_group.png)
 
@@ -97,7 +97,7 @@ Membership is driven by Home Assistant **labels** instead of a hand-picked list.
 |-------|-------------|
 | Group Name | A descriptive name for this group (e.g., "Critical Sensors") |
 | Labels to Monitor | One or more labels. The group monitors every entity carrying any of them (direct entity label or its device's label). |
-| Non-Essential Labels | *(optional)* Entities carrying any of these labels are monitored **as non-essential** — shown and counted in totals, but excluded from all KPIs and alerts. They are added as members even if they carry none of the main labels (same as a classic group's non-essential field). Leave empty to treat every member as essential. |
+| Non-Essential Labels | *(optional)* Entities carrying any of these labels are monitored **as non-essential** — shown and counted in totals, but excluded from all KPIs and problem sensors (the group still fires bus events for them). They are added as members even if they carry none of the main labels (same as a classic group's non-essential field). Leave empty to treat every member as essential. |
 
 After this step the wizard continues through the **same** monitoring, battery, and signal steps as a static group. Because the member set is dynamic, battery and signal sensors are **auto-detected per member**; open the group's options any time to review or override the bindings for the currently-resolved members.
 
@@ -236,7 +236,7 @@ For example, a group named "Security Devices" produces the slug `security_device
 
 | Entity | Type | State | Attributes |
 |--------|------|-------|------------|
-| `sensor..._offline_count` | Sensor | Number of entities currently offline | Per-entity dict keyed by entity ID: `offline` (bool), `since` (ISO timestamp or null), `last_recovery` (ISO timestamp or null), `last_downtime_seconds` (float or null) |
+| `sensor..._offline_count` | Sensor | Number of entities currently offline | Per-entity dict keyed by entity ID: `offline` (bool), `since` (ISO timestamp or null), `last_recovery` (ISO timestamp or null), `last_downtime_seconds` (float or null). With roughly 85 or more essential entities offline at once in one group, these attributes exceed the recorder's 16 KB limit (HA logs a warning and stores no attribute history for those rows); the count state and the live attributes read by the card and automations are unaffected |
 | `sensor..._offline_entities` | Sensor | Comma-separated list of offline entity names (`"None"` when all online) | Full entity list, count |
 | `sensor..._recently_offline` | Sensor | Comma-separated friendly names of entities that went offline within the recovery window (`"None"` when empty) | `entities` (list of entity IDs — one representative per device when device-collapse is active), `count`, `window_minutes` |
 | `sensor..._recently_recovered` | Sensor | Comma-separated friendly names of entities that recovered from offline within the recovery window (`"None"` when empty) | `entities` (list of entity IDs — one representative per device when device-collapse is active), `count`, `window_minutes` |
@@ -578,22 +578,22 @@ data:
 
 ## Bus Events
 
-The integration fires events on the Home Assistant event bus when a monitored entity crosses state (after its cooldown, and outside the 60 s startup grace period). All payload fields reference essential (monitored) entities only — non-essential entities are excluded from event payloads.
+The integration fires events on the Home Assistant event bus when a monitored entity crosses state (after its cooldown, and outside the 60 s startup grace period). Individual groups fire events for every non-suppressed member, including non-essential ones. Non-essential entities are left out of `{cat}_count`/`{cat}_entities`, so a non-essential entity's own event can carry e.g. `offline_count: 0`. Combined groups relay only transitions of entities that are essential (after the per-group override) and unsuppressed in at least one owning group.
 
 | Event | Fired when | Data |
 |-------|-----------|------|
-| `entity_availability_offline` | An essential entity is confirmed offline | `entity_id`, `group`, `entry_id`, `offline_since`, `offline_count`, `offline_entities`, `source_groups` *(combined only)* |
-| `entity_availability_recovered` | An offline essential entity returns online | `entity_id`, `group`, `entry_id`, `downtime_seconds`, `offline_count`, `offline_entities`, `source_groups` *(combined only)* |
-| `entity_availability_low_battery` | An essential entity's battery drops below threshold | `entity_id`, `group`, `entry_id`, `battery_level`, `low_battery_count`, `low_battery_entities`, `source_groups` *(combined only)* |
-| `entity_availability_battery_ok` | An essential entity's battery recovers above threshold | `entity_id`, `group`, `entry_id`, `battery_level`, `low_battery_count`, `low_battery_entities`, `source_groups` *(combined only)* |
-| `entity_availability_stale` | An essential entity stops reporting state changes *(individual groups only)* | `entity_id`, `group`, `entry_id`, `stale_since`, `stale_count`, `stale_entities` |
-| `entity_availability_stale_recovered` | A stale essential entity resumes reporting *(individual groups only)* | `entity_id`, `group`, `entry_id`, `stale_since`, `stale_count`, `stale_entities` |
-| `entity_availability_poor_signal` | An entity's signal drops to poor quality *(individual groups only)* | `entity_id`, `group`, `entry_id`, `signal_level`, `signal_quality`, `poor_signal_count`, `poor_signal_entities` |
-| `entity_availability_signal_ok` | An entity's signal recovers from poor quality *(individual groups only)* | `entity_id`, `group`, `entry_id`, `signal_level`, `signal_quality`, `poor_signal_count`, `poor_signal_entities` |
+| `entity_availability_offline` | A monitored entity is confirmed offline | `entity_id`, `group`, `entry_id`, `offline_since`, `offline_count`, `offline_entities`, `source_groups` *(combined only)* |
+| `entity_availability_recovered` | An offline monitored entity returns online | `entity_id`, `group`, `entry_id`, `downtime_seconds`, `offline_count`, `offline_entities`, `source_groups` *(combined only)* |
+| `entity_availability_low_battery` | A monitored entity's battery drops below threshold | `entity_id`, `group`, `entry_id`, `battery_level`, `low_battery_count`, `low_battery_entities`, `source_groups` *(combined only)* |
+| `entity_availability_battery_ok` | A monitored entity's battery recovers above threshold | `entity_id`, `group`, `entry_id`, `battery_level`, `low_battery_count`, `low_battery_entities`, `source_groups` *(combined only)* |
+| `entity_availability_stale` | A monitored entity stops reporting state changes | `entity_id`, `group`, `entry_id`, `stale_since`, `stale_count`, `stale_entities`, `source_groups` *(combined only)* |
+| `entity_availability_stale_recovered` | A stale monitored entity resumes reporting | `entity_id`, `group`, `entry_id`, `stale_since`, `stale_count`, `stale_entities`, `source_groups` *(combined only)* |
+| `entity_availability_poor_signal` | An entity's signal drops to poor quality | `entity_id`, `group`, `entry_id`, `signal_level`, `signal_quality`, `poor_signal_count`, `poor_signal_entities`, `source_groups` *(combined only)* |
+| `entity_availability_signal_ok` | An entity's signal recovers from poor quality | `entity_id`, `group`, `entry_id`, `signal_level`, `signal_quality`, `poor_signal_count`, `poor_signal_entities`, `source_groups` *(combined only)* |
 
 `offline_count` and `offline_entities` reflect the group's offline state at the moment of the event. For `entity_availability_offline` the newly-offline entity is included; for `entity_availability_recovered` it is already excluded. The same snapshot rule applies to all paired events (`low_battery`/`battery_ok`, `stale`/`stale_recovered`, `poor_signal`/`signal_ok`). `offline_since` is always set for individual group events; for combined groups it may be `null` — guard with `if trigger.event.data.offline_since` before using `as_datetime()`.
 
-**Combined groups** fire all eight events — the same set an individual group fires — with the same payload plus `source_groups`. A combined group relays each member group's events under its own `entry_id`, so an automation written for an individual group works identically on a combined one.
+**Combined groups** fire all eight events — the same set an individual group fires — with the same payload plus `source_groups`. A combined group relays each member group's events under its own `entry_id`, so an automation written for an individual group works the same way on a combined one for essential entities (non-essential-only transitions are not relayed).
 
 The `poor_signal`/`signal_ok` pair debounces: a poor↔non-poor crossing must persist for 60 seconds of wall-clock time before `signal_quality` commits and the event fires, so a sensor whose signal flaps across the poor threshold (or between poor and unavailable) does not spam these events. The gate is time-based (not a poll count), so it works the same for a fast-pushing Zigbee/MQTT sensor and a slow-polled Z-Wave one.
 
@@ -752,7 +752,7 @@ availability_colors:
 | `show_non_essential_stats` | `false` | Show non-essential stats. For **regular groups**: adds a NE sub-stats row (Online / Offline / Stale / Low Battery) below the main stats row and includes NE entities in the entity list sorted to the bottom. For **combined groups**: adds a `↳ Non-Essential` sub-row per group in the breakdown table showing NE Online / Offline and (when feature enabled) Bat. / Stale counts. When `false`, non-essential entities are hidden from the card entirely. |
 | `entities_expanded` | `false` | Start entity list expanded |
 | `groups_expanded` | `false` | Start groups breakdown table expanded (combined cards only) |
-| `show_actions` | `false` | Show suppress action buttons (regular and combined groups). Shows three buttons: **Suppress All** (offline + stale + poor signal, 60 min), **Suppress Offline** (offline only, 60 min), **Unsuppress All**. When `show_non_essential_stats` is on, NE entities are included. |
+| `show_actions` | `false` | Show suppress action buttons (regular and combined groups). Shows three buttons: **Suppress All** (offline + stale + poor signal + low battery, 60 min), **Suppress Offline** (offline only, 60 min), **Unsuppress All**. When `show_non_essential_stats` is on, NE entities are included. |
 | `show_suppress_toggle` | `false` | Show per-entity suppress/unsuppress icon button on each entity row. Click suppresses indefinitely within this card's group only; click the orange bell to unsuppress. (regular groups only) |
 | `entity_detail` | `"off"` | `"off"` / `"tooltip"` (hover to see details) / `"inline"` (always show details). In compact mode with inline, shows state + last-changed time. Timestamp states are formatted as readable dates. (regular groups only) |
 | `entity_filter` | `"all"` | Filter entity list: `"all"`, `"offline"` (problems only: offline/stale/low battery), `"online"` (healthy only). Section title and count update to reflect filter (e.g., "Offline Entities (2/6)"). (regular groups only) |
@@ -918,7 +918,7 @@ The reliability card alongside the main availability card on a dashboard:
 A: Two things can cause this. First, try **Settings → Companion App → Debug → Reset frontend cache** in the iOS app — WKWebView caches JS aggressively and a stale copy of the card can break after a HA update. Second, if resetting the cache doesn't help, update to v0.3.1 or later, which replaced the card's element bootstrap with a more reliable approach that works with the iOS WebView's load order.
 
 **Q: Does this integration require the Recorder component?**
-A: No. Entity Availability uses its own `.storage` file for tracking history. This keeps your database lean. The storage file for each group is automatically deleted when you remove the config entry, and any orphaned files from older versions are cleaned up on the next HA startup.
+A: No. Entity Availability uses its own `.storage` file for tracking history. This keeps your database lean. (If the Recorder is enabled, one limit applies: with roughly 85 or more essential entities offline at once in one group, the `offline_count` sensor's per-entity attributes exceed the recorder's 16 KB limit, so HA logs a warning and stores no attribute history for those rows. The count state and the live attributes, which the card and automations read, are unaffected.) The storage file for each group is automatically deleted when you remove the config entry, and any orphaned files from older versions are cleaned up on the next HA startup.
 
 **Q: Why are availability sensors showing "unavailable" after installation?**
 A: This is normal. Availability sensors need time to collect data before they can report a percentage. For "today" and "24h" they need at least one 5-minute data point; for longer windows (3d, 5d, 7d) they need at least 10% of expected data. They will populate automatically as the integration runs.
