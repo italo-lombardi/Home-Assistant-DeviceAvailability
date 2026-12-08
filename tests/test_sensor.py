@@ -1920,6 +1920,73 @@ class TestAvailabilitySensorQuantization:
         assert value == 100.0
         assert isinstance(value, float)
 
+    def test_per_device_unrecorded(self, mock_coordinator):
+        """A19: per_device ({eid: %} per member) is not recorded — at ~300+ members it
+        exceeds the recorder's 16 KB attribute limit and bloated the DB."""
+        sensor = AvailabilitySensor(
+            mock_coordinator, "Test Group", "test_group", "today", "test_entry_id"
+        )
+        assert "per_device" in sensor._unrecorded_attributes
+
+    def test_per_device_drift_alone_does_not_rewrite(self, mock_coordinator, mock_hass):
+        """A19: one member drifting up and another down by the same step leaves the
+        group % flat; that per_device churn alone must not write. A group % move
+        must. MUTATION: drop _unrecorded_attributes -> drift writes every tick.
+        """
+        sensor = AvailabilitySensor(
+            mock_coordinator, "Test Group", "test_group", "today", "test_entry_id"
+        )
+        sensor.hass = mock_hass
+        storage = mock_coordinator.availability_storage
+        tick = {"n": 0, "shift": 0.0}
+
+        def _comp(eid, _window, _now):
+            step = tick["n"] * 0.3
+            online = {
+                "binary_sensor.device_a": 90.0 + step,
+                "binary_sensor.device_c": 90.0 - step,
+            }.get(eid, 90.0)
+            return (online + tick["shift"], 100.0)
+
+        with (
+            patch.object(storage, "availability_components", side_effect=_comp),
+            patch.object(sensor, "async_write_ha_state") as write,
+        ):
+            for i in range(10):
+                tick["n"] = i
+                mock_coordinator._collapse_generation = 1000 + i
+                sensor._handle_coordinator_update()
+            drift_writes = write.call_count
+            tick["shift"] = 5.0
+            mock_coordinator._collapse_generation = 2000
+            sensor._handle_coordinator_update()
+        assert drift_writes == 1  # first write only
+        assert write.call_count == 2  # group % change writes
+
+    def test_per_device_membership_change_writes(self, mock_coordinator, mock_hass):
+        """A19 follow-up: per_device VALUES are out of the compare, but a member
+        joining/leaving must still publish the live map (label groups).
+        MUTATION: drop the _ea_members fold-in -> no write on membership change."""
+        sensor = AvailabilitySensor(
+            mock_coordinator, "Test Group", "test_group", "today", "test_entry_id"
+        )
+        sensor.hass = mock_hass
+        with (
+            patch.object(
+                mock_coordinator.availability_storage,
+                "availability_components",
+                return_value=(100.0, 100.0),
+            ),
+            patch.object(sensor, "async_write_ha_state") as write,
+        ):
+            sensor._handle_coordinator_update()
+            before = write.call_count
+            gone = mock_coordinator.monitored_entities[-1]
+            mock_coordinator.device_states[gone].is_non_essential = True  # leaves set
+            mock_coordinator._collapse_generation += 1
+            sensor._handle_coordinator_update()
+        assert write.call_count == before + 1
+
     def test_per_device_values_one_decimal(self, mock_coordinator, mock_hass):
         """``extra_state_attributes['per_device']`` values rounded to 1 decimal.
 

@@ -631,11 +631,11 @@ automation:
 
 > **`group:` takes the group *name*** (e.g. `Security Devices`), not the entity-ID slug. From the UI action editor the group picker passes the config-entry ID automatically; in hand-written YAML use the exact group name as shown in Settings.
 
-> **Note on availability %:** Suppressing an entity silences offline alerts and stops accumulating new offline time — it does not remove past downtime. The group availability % only improves as offline buckets age out of the rolling window. To erase a maintenance outage from history entirely, call `reset_statistics` after unsuppressing.
+> **Note on statistics:** Suppressing an entity silences offline alerts, and the suppressed time is excluded from the availability %, MTBF and MTTR — no `reset_statistics` call is needed after maintenance. Suppression does not remove downtime recorded before it began: that ages out of the availability window, and stays in MTBF/MTTR (which are all-time) until you call `reset_statistics`.
 
 ---
 
-### Automation 18 — Suppress during maintenance, reset after
+### Automation 18 — Suppress during maintenance
 
 Triggered by a helper toggle that you flip before and after maintenance.
 
@@ -653,16 +653,13 @@ automation:
         duration: 120        # minutes
 
 automation:
-  alias: EA — unsuppress and reset after maintenance
+  alias: EA — unsuppress after maintenance
   trigger:
     - platform: state
       entity_id: input_boolean.maintenance_mode
       to: "off"
   action:
     - service: entity_availability.unsuppress
-      data:
-        group: Security Devices
-    - service: entity_availability.reset_statistics
       data:
         group: Security Devices
 ```

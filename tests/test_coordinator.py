@@ -2434,10 +2434,11 @@ async def test_load_storage_restores_future_timed_suppression(
     assert diff < 1
 
 
-async def test_load_storage_discards_expired_timed_suppression(
+async def test_load_storage_expired_timed_suppression_ends_on_first_tick(
     mock_hass: HomeAssistant, mock_config_entry
 ) -> None:
-    """Timed suppression that has already expired is not restored."""
+    """Timed suppression that expired while HA was down ends on the first tick
+    (restored so the expiry branch books its span), not left active."""
     hass = mock_hass
     past_ts = datetime.now(timezone.utc) - timedelta(hours=1)
 
@@ -2455,8 +2456,12 @@ async def test_load_storage_discards_expired_timed_suppression(
     coord._store.async_save = AsyncMock()
 
     await coord._async_load_storage()
+    coord._last_update = None
+    hass.states.async_set("binary_sensor.device_a", STATE_ON)
+    await coord._async_update_data()
 
     assert "binary_sensor.device_a" not in coord._suppressed
+    assert not coord.device_states["binary_sensor.device_a"].is_suppressed
 
 
 async def test_load_storage_restores_naive_timed_suppression(
@@ -4961,14 +4966,16 @@ async def test_reliability_recover_after_suppression_expires_books_observed_only
         assert device_a.total_offline_seconds == pytest.approx(300.0, abs=5.0)
         assert device_a.reliability_booked_until is not None
         # Still offline post-expiry; recover at t0+25m → books remainder
-        # [t0+20m, t0+25m]=300s. Suppressed [t0+5m, t0+20m] excluded.
+        # [t0+15m (until), t0+25m]=600s. Suppressed [t0+5m, t0+15m] excluded; the
+        # window ends at `until`, not at the t0+20m tick that noticed it.
         hass.states.async_set("binary_sensor.device_a", STATE_ON)
         with freeze_time(t0 + timedelta(minutes=25)):
             await coord._async_update_data()
     assert device_a.is_offline is False
     assert device_a.offline_event_count == 1  # one event throughout
-    # 300 (pre) + 300 (post) = 600, NOT the full 25min (1500s) incl suppressed span.
-    assert device_a.total_offline_seconds == pytest.approx(600.0, abs=15.0)
+    # 300 (pre) + 600 (post-until) = 900, NOT the full 25min (1500s) incl the
+    # suppressed span.
+    assert device_a.total_offline_seconds == pytest.approx(900.0, abs=15.0)
     assert device_a.reliability_booked_until is None  # cleared at recovery
 
 
@@ -5050,8 +5057,10 @@ async def test_reliability_outage_opened_during_suppression_books_post_only(
         with freeze_time(t0 + timedelta(minutes=70, seconds=30)):
             await coord._async_update_data()
     assert device_a.offline_event_count == 1
-    # Booked = [suppression end, recovery] = 600 s, not the 3630 s incl. suppressed.
-    assert device_a.total_offline_seconds == pytest.approx(600.0, abs=15.0)
+    # Booked = [suppression end, recovery] = 600 s (expiry: from `until`, so +30 s
+    # to the noticing tick), not the 3630 s incl. suppressed.
+    expected = 630.0 if end == "expiry" else 600.0
+    assert device_a.total_offline_seconds == pytest.approx(expected, abs=5.0)
     # Event payload downtime stays the full physical outage.
     assert device_a.last_downtime_seconds == pytest.approx(3630.0, abs=15.0)
 
@@ -5136,9 +5145,11 @@ async def test_reliability_open_outage_stats_exclude_suppressed_span(
     mock_hass: HomeAssistant, mock_config_entry
 ) -> None:
     """A8: while the outage that began during suppression is still open, MTBF's
-    in-progress downtime starts at the fence, as the recovery booking will.
+    in-progress downtime starts at the fence, as the recovery booking will, and
+    the suppressed span is excluded from uptime (maintenance window).
 
-    MUTATION: drop the reliability_booked_until clamp in reliability_stats -> red.
+    MUTATION: drop the reliability_booked_until clamp, or the suppressed-seconds
+    subtraction, in reliability_stats -> red.
     """
     hass = mock_hass
     t0 = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
@@ -5153,9 +5164,9 @@ async def test_reliability_open_outage_stats_exclude_suppressed_span(
         device_a = coord.device_states["binary_sensor.device_a"]
         device_a.offline_event_count = 1  # one completed earlier outage
         device_a.total_offline_seconds = 0.0
-        with freeze_time(t0 + timedelta(minutes=1)):
+        with freeze_time(t0 + timedelta(minutes=60)):
             coord.suppress_entity("binary_sensor.device_a")
-        with freeze_time(t0 + timedelta(minutes=10)):
+        with freeze_time(t0 + timedelta(minutes=70)):
             hass.states.async_set("binary_sensor.device_a", STATE_UNAVAILABLE)
         with freeze_time(t0 + timedelta(minutes=600)):
             coord.unsuppress_entity("binary_sensor.device_a")
@@ -5164,8 +5175,10 @@ async def test_reliability_open_outage_stats_exclude_suppressed_span(
         stats = coord.reliability_stats(
             "binary_sensor.device_a", t0 + timedelta(minutes=610)
         )
-    # uptime = 610 min monitored - 10 min post-suppression downtime = 600 min.
-    assert stats["mtbf_hours"] == pytest.approx(10.0, abs=0.1)
+    # uptime = 610 min monitored - 540 min suppressed - 10 min post-suppression
+    # downtime = 60 min (pre-0.8.3 counted the suppressed 540 min: 10.0 h).
+    assert device_a.total_suppressed_seconds == pytest.approx(540 * 60, abs=5)
+    assert stats["mtbf_hours"] == pytest.approx(1.0, abs=0.05)
 
 
 async def test_reliability_healthy_unsuppress_leaves_no_fence(

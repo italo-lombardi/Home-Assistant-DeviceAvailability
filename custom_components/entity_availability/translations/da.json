@@ -18,7 +18,7 @@
         },
         "data_description": {
           "entities": "Enheder der overvåges for tilgængelighed. Disse er fuldt overvåget og inkluderet i alle KPI'er og advarsler.",
-          "non_essential_entities": "Enheder der ikke påvirker gruppens sundhedsscore. Synlige på kortet og talt med i totaler, men ekskluderet fra alle KPI'er (tilgængelighed %, offline antal, MTBF, MTTR) og udløser aldrig advarsler. Brug til enheder hvor nedetid er acceptabelt — et TV, en printer, en sæsonenhed."
+          "non_essential_entities": "Enheder der ikke påvirker gruppens sundhedsscore. Synlige på kortet og talt med i totaler, men ekskluderet fra tilgængelighed %, offline antal, MTBF, MTTR og de primære problemsensorer (som har separate ikke-essentielle versioner). Hændelser udløses stadig for dem i denne gruppe; kombinerede grupper videresender kun essentielle enheder. Brug til enheder hvor nedetid er acceptabelt — et TV, en printer, en sæsonenhed."
         }
       },
       "combined": {
@@ -38,7 +38,7 @@
         },
         "data_description": {
           "labels": "Alle entiteter med en af disse etiketter — direkte eller via deres enhed — overvåges. Gruppen genberegnes automatisk, når du tilføjer eller fjerner etiketter på entiteter og enheder.",
-          "non_essential_label": "Medlemmer, der også har en af disse etiketter, behandles som ikke-essentielle: de vises og tælles med i totaler, men ekskluderes fra alle KPI'er (tilgængelighed %, offline antal, MTBF, MTTR) og advarsler. Lad stå tom for at behandle alle medlemmer som essentielle."
+          "non_essential_label": "Enheder med en af disse etiketter overvåges som ikke-essentielle: de vises og tælles med i totaler, men ekskluderes fra tilgængelighed %, offline antal, MTBF, MTTR og de primære problemsensorer (som har separate ikke-essentielle versioner). Hændelser udløses stadig for dem i denne gruppe; kombinerede grupper videresender kun essentielle enheder. De tilføjes som medlemmer, også uden en hovedetiket. Lad stå tom for at behandle alle medlemmer som essentielle."
         }
       },
       "monitoring": {
@@ -124,7 +124,7 @@
         },
         "data_description": {
           "signal_enabled": "Spor signalstyrke (dBm) for overvågede enheder og giv besked, når signalkvaliteten falder til 'dårlig'. Efter aktivering bliver du bedt om at tilknytte en signalsensor og vælge netværkstype for hver enhed.",
-          "non_essential_entities": "Enheder der vises og tælles på kortet, men udelukkes fra alle KPI'er (antal offline, tilgængelighed %, MTBF, MTTR) og alarmer. Nyttig til enheder der forventes at være offline (TV i standby, printer slukket mellem jobs).",
+          "non_essential_entities": "Enheder der ikke påvirker gruppens sundhedsscore. Synlige på kortet og talt med i totaler, men ekskluderet fra tilgængelighed %, offline antal, MTBF, MTTR og de primære problemsensorer (som har separate ikke-essentielle versioner). Hændelser udløses stadig for dem i denne gruppe; kombinerede grupper videresender kun essentielle enheder. Brug til enheder hvor nedetid er acceptabelt — et TV, en printer, en sæsonenhed.",
           "bad_states": "Entitetstilstande, der indikerer, at en entitet er offline (f.eks. unavailable, unknown).",
           "cooldown": "Hvor længe (i sekunder) en entitet skal forblive i en fejltilstand, før den markeres som offline. Forhindrer falske alarmer ved korte afbrydelser.",
           "staleness_threshold": "Hvis en entitet ikke har skiftet tilstand i dette antal minutter, markeres den som forringet. Sæt til 0 for at deaktivere.",
@@ -136,7 +136,7 @@
           "staleness_use_last_updated": "Når slået til, nulstiller enhver opdatering fra entiteten — inklusive ændringer af kun attributter eller gentagne rapporter med samme værdi — inaktivitetstimeren. Når slået fra (standard), tæller kun en ændring i hovedtilstanden. Slå til for enheder, der rapporterer ofte, men sjældent ændrer værdi (f.eks. temperatur eller effekt, der holder sig stabil).",
           "entities": "Enheder der overvåges for tilgængelighed. Disse er fuldt overvåget og inkluderet i alle KPI'er og advarsler.",
           "labels": "Alle entiteter med en af disse etiketter — direkte eller via deres enhed — overvåges. Gruppen genberegnes automatisk, når du tilføjer eller fjerner etiketter på entiteter og enheder.",
-          "non_essential_label": "Medlemmer, der også har en af disse etiketter, behandles som ikke-essentielle: de vises og tælles med i totaler, men ekskluderes fra alle KPI'er (tilgængelighed %, offline antal, MTBF, MTTR) og advarsler. Lad stå tom for at behandle alle medlemmer som essentielle."
+          "non_essential_label": "Enheder med en af disse etiketter overvåges som ikke-essentielle: de vises og tælles med i totaler, men ekskluderes fra tilgængelighed %, offline antal, MTBF, MTTR og de primære problemsensorer (som har separate ikke-essentielle versioner). Hændelser udløses stadig for dem i denne gruppe; kombinerede grupper videresender kun essentielle enheder. De tilføjes som medlemmer, også uden en hovedetiket. Lad stå tom for at behandle alle medlemmer som essentielle."
         }
       },
       "combined_init": {

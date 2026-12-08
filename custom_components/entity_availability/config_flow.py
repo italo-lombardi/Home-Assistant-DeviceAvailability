@@ -62,13 +62,11 @@ from .const import (
 from .helpers import (
     as_label_list,
     detect_battery_entity,
+    infer_sensor_network_type,
     resolve_label_members,
 )
 from .helpers import (
     detect_signal_entity as _detect_signal_entity,
-)
-from .helpers import (
-    infer_network_type as _infer_network_type,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -565,7 +563,9 @@ class EntityAvailabilityConfigFlow(ConfigFlow, domain=DOMAIN):
             schema_dict[
                 vol.Optional(
                     f"{entity_id}#network",
-                    default=_infer_network_type(detected) if detected else "generic",
+                    default=infer_sensor_network_type(self.hass, detected)
+                    if detected
+                    else "generic",
                 )
             ] = selector.SelectSelector(
                 selector.SelectSelectorConfig(options=_SIGNAL_NETWORK_TYPE_OPTIONS)
@@ -908,7 +908,11 @@ class EntityAvailabilityOptionsFlow(OptionsFlow):
                     f"{entity_id}#network",
                     default=existing.get("network_type")
                     if existing.get("network_type") is not None
-                    else (_infer_network_type(suggested) if suggested else "generic"),
+                    else (
+                        infer_sensor_network_type(self.hass, suggested)
+                        if suggested
+                        else "generic"
+                    ),
                 )
             ] = selector.SelectSelector(
                 selector.SelectSelectorConfig(options=_SIGNAL_NETWORK_TYPE_OPTIONS)

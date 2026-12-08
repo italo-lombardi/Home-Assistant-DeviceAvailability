@@ -18,7 +18,7 @@
         },
         "data_description": {
           "entities": "Enheter som övervakas för tillgänglighet. Dessa är helt övervakade och ingår i alla KPI:er och aviseringar.",
-          "non_essential_entities": "Enheter som inte påverkar gruppens hälsostatus. Synliga på kortet och räknade i totaler, men uteslutna från alla KPI:er (tillgänglighet %, antal offline, MTBF, MTTR) och utlöser aldrig aviseringar. Använd för enheter där driftstopp är acceptabelt — en TV, en skrivare, en säsongsenhet."
+          "non_essential_entities": "Enheter som inte påverkar gruppens hälsostatus. Synliga på kortet och räknade i totaler, men uteslutna från tillgänglighet %, antal offline, MTBF, MTTR och de viktigaste problemsensorerna (som har separata icke-väsentliga versioner). Händelser utlöses fortfarande för dem i den här gruppen; kombinerade grupper vidarebefordrar endast väsentliga enheter. Använd för enheter där driftstopp är acceptabelt — en TV, en skrivare, en säsongsenhet."
         }
       },
       "combined": {
@@ -38,7 +38,7 @@
         },
         "data_description": {
           "labels": "Varje entitet som bär någon av dessa etiketter — direkt eller via sin enhet — övervakas. Gruppen löses upp på nytt automatiskt när du märker eller avmärker entiteter och enheter.",
-          "non_essential_label": "Medlemmar som även bär någon av dessa etiketter behandlas som icke-väsentliga: visas och räknas i totaler, men utesluts från alla KPI:er (tillgänglighet %, antal offline, MTBF, MTTR) och aviseringar. Lämna tomt för att behandla varje medlem som väsentlig."
+          "non_essential_label": "Enheter med någon av dessa etiketter övervakas SOM icke-väsentliga: visas och räknas i totaler, men utesluts från tillgänglighet %, antal offline, MTBF, MTTR och de viktigaste problemsensorerna (som har separata icke-väsentliga versioner). Händelser utlöses fortfarande för dem i den här gruppen; kombinerade grupper vidarebefordrar endast väsentliga enheter. De läggs till som medlemmar även utan huvudetikett. Lämna tomt för att behandla varje medlem som väsentlig."
         }
       },
       "monitoring": {
@@ -122,9 +122,9 @@
           "signal_enabled": "Aktivera övervakning av signalstyrka"
         },
         "data_description": {
-          "non_essential_entities": "Enheter som visas och räknas på kortet men utesluts från alla KPI:er (antal offline, tillgänglighet %, MTBF, MTTR) och aviseringar. Användbart för enheter som förväntas vara offline (TV i standby, skrivare avstängd mellan jobb).",
+          "non_essential_entities": "Enheter som inte påverkar gruppens hälsostatus. Synliga på kortet och räknade i totaler, men uteslutna från tillgänglighet %, antal offline, MTBF, MTTR och de viktigaste problemsensorerna (som har separata icke-väsentliga versioner). Händelser utlöses fortfarande för dem i den här gruppen; kombinerade grupper vidarebefordrar endast väsentliga enheter. Använd för enheter där driftstopp är acceptabelt — en TV, en skrivare, en säsongsenhet.",
           "labels": "Varje entitet som bär någon av dessa etiketter — direkt eller via sin enhet — övervakas. Gruppen löses upp på nytt automatiskt när du märker eller avmärker entiteter och enheter.",
-          "non_essential_label": "Medlemmar som även bär någon av dessa etiketter behandlas som icke-väsentliga: visas och räknas i totaler, men utesluts från alla KPI:er (tillgänglighet %, antal offline, MTBF, MTTR) och aviseringar. Lämna tomt för att behandla varje medlem som väsentlig.",
+          "non_essential_label": "Enheter med någon av dessa etiketter övervakas SOM icke-väsentliga: visas och räknas i totaler, men utesluts från tillgänglighet %, antal offline, MTBF, MTTR och de viktigaste problemsensorerna (som har separata icke-väsentliga versioner). Händelser utlöses fortfarande för dem i den här gruppen; kombinerade grupper vidarebefordrar endast väsentliga enheter. De läggs till som medlemmar även utan huvudetikett. Lämna tomt för att behandla varje medlem som väsentlig.",
           "bad_states": "Entitetstillstånd som indikerar att en entitet är offline (t.ex. unavailable, unknown).",
           "cooldown": "Hur länge (i sekunder) en entitet måste vara i ett dåligt tillstånd innan den markeras som offline. Förhindrar falska larm vid korta frånkopplingar.",
           "staleness_threshold": "Om en entitet inte har ändrat tillstånd på detta antal minuter markeras den som försämrad. Ställ in 0 för att inaktivera.",

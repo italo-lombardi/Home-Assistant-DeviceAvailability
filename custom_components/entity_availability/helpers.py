@@ -125,12 +125,28 @@ def resolve_label_members(hass: HomeAssistant, label_ids: list[str]) -> list[str
     return list(seen)
 
 
-def infer_network_type(signal_entity_id: str) -> str:
-    """Infer network type from signal sensor entity_id suffix. 'generic' if unknown."""
+def infer_network_type(signal_entity_id: str, unit: str | None = None) -> str:
+    """Infer network type from the signal sensor's entity_id suffix, else its unit.
+
+    A %-unit sensor (e.g. a Tasmota *_rssi in %) is 'percent' — read on the dBm
+    'generic' scale, 10 % would classify as good. 'generic' if unknown.
+    """
     for suffix, nt in _SIGNAL_SUFFIX_NETWORK_TYPE.items():
         if signal_entity_id.endswith(suffix):
             return nt
+    if unit == "%":
+        return "percent"
     return "generic"
+
+
+def infer_sensor_network_type(hass: HomeAssistant, sensor: str) -> str:
+    """infer_network_type with the sensor's unit: live state, else the registry
+    (the state may not exist yet at startup)."""
+    state = hass.states.get(sensor)
+    unit = state.attributes.get("unit_of_measurement") if state else None
+    if unit is None and (reg := er.async_get(hass).async_get(sensor)):
+        unit = reg.unit_of_measurement
+    return infer_network_type(sensor, unit)
 
 
 def detect_signal_entity(hass: HomeAssistant, entity_id: str) -> str:
@@ -214,7 +230,7 @@ def build_signal_map(
         if sensor:
             signal_map[entity_id] = {
                 "sensor": sensor,
-                "network_type": infer_network_type(sensor),
+                "network_type": infer_sensor_network_type(hass, sensor),
             }
     return signal_map
 

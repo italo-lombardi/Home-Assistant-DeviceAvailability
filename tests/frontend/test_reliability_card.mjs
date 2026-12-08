@@ -144,3 +144,45 @@ test("_REL_FMT formats nulls and units", () => {
   assert.equal(fmt.minutes(317.7), "5.3 h");
   assert.equal(fmt.minutes(1440), "1.0 d");
 });
+
+// A41: the reliability card re-renders only when something it shows changed.
+// MUTATION: make _relShouldUpdate return true unconditionally, or drop a watched
+// id source (summary / reliability keys / NE keys / row_members) -> red.
+test("_relShouldUpdate skips unrelated hass updates, renders on watched ones", () => {
+  const Stub = extractMethods(["_relShouldUpdate", "_relWatchedIds", "_summaryState"]);
+  const S = "sensor.entity_availability_g_group_summary";
+  const reg = { entities: {}, devices: {}, areas: {}, locale: {}, themes: {} };
+  const summary = {
+    attributes: {
+      reliability: { "a.x": {} },
+      reliability_non_essential: { "a.ne": {} },
+      row_members: { "a.rep": ["a.m"] },
+    },
+  };
+  const base = { [S]: summary, "a.x": {}, "a.ne": {}, "a.m": {}, "other.z": {} };
+  const mk = (states, r = reg) => ({ ...r, states });
+  const c = new Stub({});
+  c._config = { group: "g" };
+  c.hass = mk({ ...base });
+  const changed = (old) => new Map([["hass", old]]);
+
+  const old = mk({ ...base });
+  c.hass = mk({ ...base, "other.z": { x: 1 } });
+  assert.equal(c._relShouldUpdate(changed(old)), false, "unrelated entity re-rendered");
+
+  for (const id of [S, "a.x", "a.ne", "a.m", "sensor.entity_availability_g_offline_entities"]) {
+    c.hass = mk({ ...base, [id]: id === S ? { attributes: summary.attributes } : { x: 1 } });
+    assert.equal(c._relShouldUpdate(changed(old)), true, `missed change to ${id}`);
+  }
+  for (const key of ["entities", "devices", "areas", "locale", "themes"]) {
+    c.hass = mk({ ...base }, { ...reg, [key]: {} });
+    assert.equal(c._relShouldUpdate(changed(mk({ ...base }))), true, `missed ${key} change`);
+  }
+  c.hass = mk({ ...base });
+  assert.equal(c._relShouldUpdate(new Map([["hass", undefined]])), true, "first hass skipped");
+  const noCfg = new Stub({});
+  noCfg.hass = mk({ ...base });
+  assert.doesNotThrow(() => noCfg._relWatchedIds(), "no-config deref");
+  assert.equal(c._relShouldUpdate(new Map([["_config", {}]])), true, "config change skipped");
+  assert.equal(c._relShouldUpdate(new Map()), true, "requestUpdate skipped");
+});

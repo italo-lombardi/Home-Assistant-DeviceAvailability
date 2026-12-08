@@ -18,7 +18,7 @@
         },
         "data_description": {
           "entities": "Az elérhetőség szempontjából nyomon követendő entitások. Ezek teljes körűen figyeltek, és minden KPI-ba és riasztásba beleszámítanak.",
-          "non_essential_entities": "Olyan entitások, amelyek nem befolyásolják a csoport egészségi állapotát. Megjelennek a kártyán és beleszámítanak az összesítésekbe, de ki vannak zárva az összes KPI-ból (elérhetőség %, offline darabszám, MTBF, MTTR), és soha nem váltanak ki riasztást. Olyan eszközökhöz használható, ahol az állásidő elfogadható — például TV, nyomtató, szezonális eszköz."
+          "non_essential_entities": "Olyan entitások, amelyek nem befolyásolják a csoport egészségi állapotát. Megjelennek a kártyán és beleszámítanak az összesítésekbe, de ki vannak zárva az elérhetőség %-ból, az offline darabszámból, az MTBF-ből, az MTTR-ből és a fő problémaszenzorokból (amelyeknek külön nem kritikus változatuk van). Az események ezeknél is létrejönnek ebben a csoportban; az összesített csoportok csak a kritikus entitásokat továbbítják. Olyan eszközökhöz használható, ahol az állásidő elfogadható — például TV, nyomtató, szezonális eszköz."
         }
       },
       "combined": {
@@ -38,7 +38,7 @@
         },
         "data_description": {
           "labels": "Minden entitás, amely e címkék valamelyikét viseli — közvetlenül vagy az eszközén keresztül — figyelve lesz. A csoport automatikusan újraértékelődik, amikor entitásokat és eszközöket ellát vagy megfoszt címkével.",
-          "non_essential_label": "Azok a tagok, amelyek e címkék bármelyikét is viselik, nem kritikusként kezelendők: megjelennek és beleszámítanak az összesítésekbe, de ki vannak zárva az összes KPI-ból (elérhetőség %, offline darabszám, MTBF, MTTR) és a riasztásokból. Hagyja üresen, ha minden tagot kritikusként szeretne kezelni."
+          "non_essential_label": "Azok az entitások, amelyek e címkék bármelyikét viselik, nem kritikusként vannak felügyelve: megjelennek és beleszámítanak az összesítésekbe, de ki vannak zárva az elérhetőség %-ból, az offline darabszámból, az MTBF-ből, az MTTR-ből és a fő problémaszenzorokból (amelyeknek külön nem kritikus változatuk van). Az események ezeknél is létrejönnek ebben a csoportban; az összesített csoportok csak a kritikus entitásokat továbbítják. Fő címke nélkül is tagként hozzáadódnak. Hagyja üresen, ha minden tagot kritikusként szeretne kezelni."
         }
       },
       "monitoring": {
@@ -123,9 +123,9 @@
         },
         "data_description": {
           "entities": "Az elérhetőség szempontjából nyomon követendő entitások. Ezek teljes körűen figyeltek, és minden KPI-ba és riasztásba beleszámítanak.",
-          "non_essential_entities": "Olyan entitások, amelyek nem befolyásolják a csoport egészségi állapotát. Megjelennek a kártyán és beleszámítanak az összesítésekbe, de ki vannak zárva az összes KPI-ból (elérhetőség %, offline darabszám, MTBF, MTTR), és soha nem váltanak ki riasztást. Olyan eszközökhöz használható, ahol az állásidő elfogadható — például TV, nyomtató, szezonális eszköz.",
+          "non_essential_entities": "Olyan entitások, amelyek nem befolyásolják a csoport egészségi állapotát. Megjelennek a kártyán és beleszámítanak az összesítésekbe, de ki vannak zárva az elérhetőség %-ból, az offline darabszámból, az MTBF-ből, az MTTR-ből és a fő problémaszenzorokból (amelyeknek külön nem kritikus változatuk van). Az események ezeknél is létrejönnek ebben a csoportban; az összesített csoportok csak a kritikus entitásokat továbbítják. Olyan eszközökhöz használható, ahol az állásidő elfogadható — például TV, nyomtató, szezonális eszköz.",
           "labels": "Minden entitás, amely e címkék valamelyikét viseli — közvetlenül vagy az eszközén keresztül — figyelve lesz. A csoport automatikusan újraértékelődik, amikor entitásokat és eszközöket ellát vagy megfoszt címkével.",
-          "non_essential_label": "Azok a tagok, amelyek e címkék bármelyikét is viselik, nem kritikusként kezelendők: megjelennek és beleszámítanak az összesítésekbe, de ki vannak zárva az összes KPI-ból (elérhetőség %, offline darabszám, MTBF, MTTR) és a riasztásokból. Hagyja üresen, ha minden tagot kritikusként szeretne kezelni.",
+          "non_essential_label": "Azok az entitások, amelyek e címkék bármelyikét viselik, nem kritikusként vannak felügyelve: megjelennek és beleszámítanak az összesítésekbe, de ki vannak zárva az elérhetőség %-ból, az offline darabszámból, az MTBF-ből, az MTTR-ből és a fő problémaszenzorokból (amelyeknek külön nem kritikus változatuk van). Az események ezeknél is létrejönnek ebben a csoportban; az összesített csoportok csak a kritikus entitásokat továbbítják. Fő címke nélkül is tagként hozzáadódnak. Hagyja üresen, ha minden tagot kritikusként szeretne kezelni.",
           "bad_states": "Azok az entitásállapotok, amelyek offline állapotot jeleznek (pl. unavailable, unknown).",
           "cooldown": "Mennyi ideig (másodpercben) kell egy entitásnak rossz állapotban maradnia, mielőtt offline-nak jelölik. Megakadályozza a hamis riasztásokat rövid kapcsolódási problémák esetén.",
           "staleness_threshold": "Ha egy entitás ennyi percig nem változtatott állapotot, elavultként jelöljük meg. 0 értékre állítva letiltható.",

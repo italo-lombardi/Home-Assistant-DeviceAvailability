@@ -18,7 +18,7 @@
         },
         "data_description": {
           "entities": "Entitātes, kuru pieejamība tiks izsekota. Tās tiek pilnībā uzraudzītas un iekļautas visos KPI un brīdinājumos.",
-          "non_essential_entities": "Entitātes, kas neietekmē jūsu grupas veselības rādītāju. Redzamas kartē un ieskaitītas kopsummās, bet izslēgtas no visiem KPI (pieejamība %, bezsaistē esošo skaits, MTBF, MTTR) un nekad neaktivizē brīdinājumus. Izmantojiet ierīcēm, kur dīkstāve ir pieņemama — televizoram, printerim, sezonālai ierīcei."
+          "non_essential_entities": "Entitātes, kas neietekmē jūsu grupas veselības rādītāju. Redzamas kartē un ieskaitītas kopsummās, bet izslēgtas no pieejamības %, bezsaistē esošo skaita, MTBF, MTTR un galvenajiem problēmu sensoriem (kuriem ir atsevišķas nebūtisko versijas). Notikumi šajā grupā tām joprojām tiek aktivizēti; apvienotās grupas pārraida tikai būtiskās entitātes. Izmantojiet ierīcēm, kur dīkstāve ir pieņemama — televizoram, printerim, sezonālai ierīcei."
         }
       },
       "combined": {
@@ -38,7 +38,7 @@
         },
         "data_description": {
           "labels": "Tiek uzraudzīta katra entitāte, kurai ir kāda no šīm iezīmēm — tieši vai caur tās ierīci. Grupa automātiski pārrēķina dalību, kad piešķirat vai noņemat iezīmes entitātēm un ierīcēm.",
-          "non_essential_label": "Dalībnieki, kuriem ir arī kāda no šīm iezīmēm, tiek uzskatīti par nebūtiskiem: tie ir redzami un ieskaitīti kopsummās, bet izslēgti no visiem KPI (pieejamība %, bezsaistē esošo skaits, MTBF, MTTR) un brīdinājumiem. Atstājiet tukšu, lai visus dalībniekus uzskatītu par būtiskiem."
+          "non_essential_label": "Entitātes ar kādu no šīm iezīmēm tiek uzraudzītas kā nebūtiskas: tās ir redzamas un ieskaitītas kopsummās, bet izslēgtas no pieejamības %, bezsaistē esošo skaita, MTBF, MTTR un galvenajiem problēmu sensoriem (kuriem ir atsevišķas nebūtisko versijas). Notikumi šajā grupā tām joprojām tiek aktivizēti; apvienotās grupas pārraida tikai būtiskās entitātes. Tās tiek pievienotas kā dalībnieki arī bez galvenās iezīmes. Atstājiet tukšu, lai visus dalībniekus uzskatītu par būtiskiem."
         }
       },
       "monitoring": {
@@ -123,9 +123,9 @@
         },
         "data_description": {
           "entities": "Entitātes, kuru pieejamība tiks izsekota. Tās tiek pilnībā uzraudzītas un iekļautas visos KPI un brīdinājumos.",
-          "non_essential_entities": "Entitātes, kas neietekmē jūsu grupas veselības rādītāju. Redzamas kartē un ieskaitītas kopsummās, bet izslēgtas no visiem KPI (pieejamība %, bezsaistē esošo skaits, MTBF, MTTR) un nekad neaktivizē brīdinājumus. Izmantojiet ierīcēm, kur dīkstāve ir pieņemama — televizoram, printerim, sezonālai ierīcei.",
+          "non_essential_entities": "Entitātes, kas neietekmē jūsu grupas veselības rādītāju. Redzamas kartē un ieskaitītas kopsummās, bet izslēgtas no pieejamības %, bezsaistē esošo skaita, MTBF, MTTR un galvenajiem problēmu sensoriem (kuriem ir atsevišķas nebūtisko versijas). Notikumi šajā grupā tām joprojām tiek aktivizēti; apvienotās grupas pārraida tikai būtiskās entitātes. Izmantojiet ierīcēm, kur dīkstāve ir pieņemama — televizoram, printerim, sezonālai ierīcei.",
           "labels": "Tiek uzraudzīta katra entitāte, kurai ir kāda no šīm iezīmēm — tieši vai caur tās ierīci. Grupa automātiski pārrēķina dalību, kad piešķirat vai noņemat iezīmes entitātēm un ierīcēm.",
-          "non_essential_label": "Dalībnieki, kuriem ir arī kāda no šīm iezīmēm, tiek uzskatīti par nebūtiskiem: tie ir redzami un ieskaitīti kopsummās, bet izslēgti no visiem KPI (pieejamība %, bezsaistē esošo skaits, MTBF, MTTR) un brīdinājumiem. Atstājiet tukšu, lai visus dalībniekus uzskatītu par būtiskiem.",
+          "non_essential_label": "Entitātes ar kādu no šīm iezīmēm tiek uzraudzītas kā nebūtiskas: tās ir redzamas un ieskaitītas kopsummās, bet izslēgtas no pieejamības %, bezsaistē esošo skaita, MTBF, MTTR un galvenajiem problēmu sensoriem (kuriem ir atsevišķas nebūtisko versijas). Notikumi šajā grupā tām joprojām tiek aktivizēti; apvienotās grupas pārraida tikai būtiskās entitātes. Tās tiek pievienotas kā dalībnieki arī bez galvenās iezīmes. Atstājiet tukšu, lai visus dalībniekus uzskatītu par būtiskiem.",
           "bad_states": "Entitāšu stāvokļi, kas norāda, ka entitāte ir bezsaistē (piemēram, nepieejama, nezināma).",
           "cooldown": "Cik ilgi (sekundēs) entitātei jāpaliek slikta stāvoklī, pirms tā tiek atzīmēta kā bezsaistē esoša. Novērš viltus trauksmes īsu atvienojumu gadījumā.",
           "staleness_threshold": "Ja entitāte nav mainījusi stāvokli šo minūšu skaitu, tā tiek atzīmēta kā degradēta. Iestatiet 0, lai atspējotu.",

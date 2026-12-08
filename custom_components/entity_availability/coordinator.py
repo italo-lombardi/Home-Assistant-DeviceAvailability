@@ -285,6 +285,27 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
         # and lose the real start. Feeds observed-portion booking in reliability.
         if not device.is_suppressed:
             device.suppressed_at = datetime.now(timezone.utc)
+            # Availability edge: the slot the last tick recorded into stops filling
+            # here, and its unfilled rest would read as OFFLINE (fixed 300 s
+            # total). Fill it with the state observed at the edge (online/cooldown
+            # → online; offline → leave), so suppressed time is neither up nor down.
+            last = self._last_update
+            storage = self._availability_storage
+            tail = storage.buckets.get(entity_id)
+            if (
+                last is not None
+                and not device.is_offline
+                and tail
+                # Only top up the slot the last tick wrote (the tail): never
+                # append an out-of-order bucket after a stall.
+                and tail[-1].interval_start == storage._get_interval_start(last)
+            ):
+                slot_end = storage._get_interval_start(last) + timedelta(
+                    seconds=BUCKET_INTERVAL
+                )
+                storage.record_online(
+                    entity_id, (slot_end - last).total_seconds(), last
+                )
         device.is_suppressed = True
         device.suppress_until = until
         self._suppressed[entity_id] = until
@@ -294,17 +315,24 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
     def unsuppress_entity(self, entity_id: str) -> None:
         """Resume monitoring for an entity."""
         _LOGGER.debug("[%s] Unsuppressing %s", self.group_name, entity_id)
-        if entity_id in self._device_states:
-            device = self._device_states[entity_id]
+        device = self._device_states.get(entity_id)
+        # Only a device that IS suppressed has a span to book: a leftover
+        # suppressed_at on an unsuppressed device must never be booked.
+        if device is not None and device.is_suppressed:
             # If the device is STILL offline when suppression is lifted, book the
             # observed pre-suppression portion of the ongoing outage NOW, before
             # clearing suppressed_at — otherwise the eventual normal recovery would
             # book the whole [offline_since, now] span, counting the suppressed
             # (un-observed) interval as downtime (would disagree with availability%).
-            self._book_observed_pre_suppression(device, datetime.now(timezone.utc))
+            now = datetime.now(timezone.utc)
+            self._book_observed_pre_suppression(device, now)
+            device.total_suppressed_seconds += self._suppressed_span(device, now)
+            device.suppression_gap_from = device.suppressed_at
             device.is_suppressed = False
             device.suppress_until = None
             device.suppressed_at = None
+        elif device is not None:
+            device.suppressed_at = None  # drop a leftover stamp, nothing to book
         self._suppressed.pop(entity_id, None)
         self._dirty = True
         self._invalidate_collapse()
@@ -378,6 +406,44 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
         self._collapse_map = None
         self._collapse_generation += 1
 
+    def _with_unsuppress_gap(
+        self, device: DeviceState, online_s: float, elapsed: float, now: datetime
+    ) -> float:
+        """Online seconds to record on the first tick after suppression ended.
+
+        The current slot's suppressed part got no bucket write and would read as
+        OFFLINE (fixed 300 s total); credit it with the state observed at the edge
+        (online/cooldown — callers are the online paths), mirroring the
+        suppress-edge fill. One-shot: consumes suppression_gap_from.
+        """
+        gap_from = device.suppression_gap_from
+        if gap_from is None:
+            return online_s
+        device.suppression_gap_from = None
+        slot = self._availability_storage._get_interval_start(now)
+        # Gap began in an EARLIER slot: credit this slot's whole lead-in + elapsed,
+        # like the first-bucket lead-in (each tick's elapsed lands in the slot
+        # holding its END, so a slot's own tail tick lands in the NEXT slot). Gap
+        # began mid-slot: pre-onset ticks already wrote this slot, so credit only
+        # [gap_from, now] (elapsed lies inside it).
+        if gap_from <= slot:
+            return max(online_s, elapsed + (now - slot).total_seconds())
+        return max(online_s, (now - gap_from).total_seconds())
+
+    @staticmethod
+    def _suppressed_span(device: DeviceState, now: datetime) -> float:
+        """Seconds of the CURRENT suppression inside the monitored window (0 if none).
+
+        Clamped to monitored_since (a reset mid-suppression restarts the count) and
+        floored at 0 (backward clock jump).
+        """
+        if device.suppressed_at is None:
+            return 0.0
+        start = device.suppressed_at
+        if device.monitored_since and device.monitored_since > start:
+            start = device.monitored_since
+        return max(0.0, (now - start).total_seconds())
+
     def reliability_stats(self, entity_id: str, now: datetime) -> dict[str, Any]:
         """Return MTBF/MTTR reliability stats for an entity.
 
@@ -417,7 +483,12 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                 and device.reliability_booked_until > eff_start
             ):
                 eff_start = device.reliability_booked_until
-            in_progress = max(0.0, (now - eff_start).total_seconds())
+            # Suppressed right now: the open outage's observed part stops at the
+            # suppression onset (the suppressed span is excluded below, not downtime).
+            end = now
+            if device.is_suppressed and device.suppressed_at:
+                end = min(now, device.suppressed_at)
+            in_progress = max(0.0, (end - eff_start).total_seconds())
         if completed <= 0:
             return {
                 "mtbf_hours": None,
@@ -427,11 +498,18 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
         uptime = 0.0
         if device.monitored_since:
             # Uptime subtracts ALL downtime including the in-progress outage, so
-            # ongoing downtime is never miscounted as uptime (MTBF not inflated).
+            # ongoing downtime is never miscounted as uptime (MTBF not inflated),
+            # and ALL suppressed time (completed spans + the live one): suppression
+            # is a maintenance window, neither uptime nor downtime — same basis as
+            # availability% (no buckets while suppressed) and MTTR.
+            suppressed = max(0.0, device.total_suppressed_seconds)
+            if device.is_suppressed:
+                suppressed += self._suppressed_span(device, now)
             uptime = (
                 (now - device.monitored_since).total_seconds()
                 - device.total_offline_seconds
                 - in_progress
+                - suppressed
             )
         return {
             "mtbf_hours": round(max(uptime, 0.0) / completed / 3600, 1),
@@ -452,7 +530,9 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
 
         entity_ids=None resets every monitored entity in this group, including
         suppressed ones — a group reset means "forget this group's history",
-        and suppression only gates alerting/averaging, not whether history exists.
+        and suppression only excludes its own time from the stats, not whether
+        history exists. An ongoing suppression keeps excluding post-reset time
+        (_suppressed_span clamps to the new monitored_since).
 
         "History" is the PAST: completed outages, booked downtime, availability
         buckets — all cleared. A device that is offline RIGHT NOW is the present,
@@ -468,6 +548,7 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                 continue
             device.offline_event_count = 0
             device.total_offline_seconds = 0.0
+            device.total_suppressed_seconds = 0.0
             device.last_downtime_seconds = None
             device.reliability_booked_until = None
             device.monitored_since = now
@@ -632,14 +713,17 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                             until = datetime.fromisoformat(until_str)
                             if until.tzinfo is None:
                                 until = until.replace(tzinfo=timezone.utc)
-                            if until > datetime.now(timezone.utc):
-                                self._suppressed[entity_id] = until
-                                _LOGGER.debug(
-                                    "[%s] Restored timed suppression for %s until %s",
-                                    self.group_name,
-                                    entity_id,
-                                    until,
-                                )
+                            # Restored even if it expired while HA was down: the
+                            # first tick's expiry branch then books its suppressed
+                            # span (clamped to `until`) and clears suppressed_at,
+                            # instead of the window silently counting as uptime.
+                            self._suppressed[entity_id] = until
+                            _LOGGER.debug(
+                                "[%s] Restored timed suppression for %s until %s",
+                                self.group_name,
+                                entity_id,
+                                until,
+                            )
                         except (ValueError, TypeError):
                             pass
             if "device_states" in stored:
@@ -728,6 +812,10 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                         device.last_changed = None
                     device.offline_event_count = ds.get("offline_event_count", 0)
                     device.total_offline_seconds = ds.get("total_offline_seconds", 0.0)
+                    # Pre-0.8.3 files lack it → 0 (past suppressed spans stay uptime).
+                    device.total_suppressed_seconds = ds.get(
+                        "total_suppressed_seconds", 0.0
+                    )
                     # Enforce the "offline ⇒ no battery %" invariant on restore.
                     # A device persisted offline can carry a stale battery_level
                     # in storage written by <=0.5.5 (which cleared on is_bad, not
@@ -862,6 +950,7 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                     else None,
                     "offline_event_count": device.offline_event_count,
                     "total_offline_seconds": device.total_offline_seconds,
+                    "total_suppressed_seconds": device.total_suppressed_seconds,
                     "battery_level": device.battery_level,
                     "is_low_battery": device.is_low_battery,
                     "is_stale": device.is_stale,
@@ -1423,11 +1512,29 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                 # Book the observed pre-suppression portion now (if still offline),
                 # before clearing suppressed_at — else the normal recovery below
                 # would book the suppressed span too (Finding 1).
-                self._book_observed_pre_suppression(device, now)
+                # Window ended at `until`, not at the (possibly much later, e.g.
+                # after a restart) tick that noticed it: both the pre-suppression
+                # booking/fence and the suppressed span end there, so [until, now]
+                # accrues as observed time (downtime if still offline).
+                end = min(now, device.suppress_until)
+                # Legacy file with no persisted onset: the restore fallback stamped
+                # suppressed_at=now, past `until`. Clamp so booking/fence agree and
+                # [until, now] is booked once.
+                if device.suppressed_at and device.suppressed_at > end:
+                    device.suppressed_at = end
+                self._book_observed_pre_suppression(device, end)
+                device.total_suppressed_seconds += self._suppressed_span(device, end)
+                device.suppression_gap_from = device.suppressed_at
                 device.is_suppressed = False
                 device.suppress_until = None
                 device.suppressed_at = None
                 self._suppressed.pop(entity_id, None)
+                self._dirty = True
+
+            elif not device.is_suppressed and device.suppressed_at is not None:
+                # Self-heal a leftover stamp (pre-0.8.3 file whose suppression
+                # was dropped on load): nothing is suppressed, nothing to book.
+                device.suppressed_at = None
                 self._dirty = True
 
             # Skip suppressed devices for availability tracking;
@@ -1704,7 +1811,11 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                         cooldown_elapsed,
                         self._cooldown,
                     )
-                    self._availability_storage.record_online(entity_id, elapsed, now)
+                    self._availability_storage.record_online(
+                        entity_id,
+                        self._with_unsuppress_gap(device, elapsed, elapsed, now),
+                        now,
+                    )
             else:
                 # Device is online
                 if device.is_offline:
@@ -1783,7 +1894,11 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                     # time is exactly the lead-in. Survives the compact format.
                     slot = storage._get_interval_start(now)
                     online_s += (now - slot).total_seconds()
-                storage.record_online(entity_id, online_s, now)
+                storage.record_online(
+                    entity_id,
+                    self._with_unsuppress_gap(device, online_s, elapsed, now),
+                    now,
+                )
 
             # Record offline time (offline seconds are implicitly tracked
             # as total_seconds - online_seconds in the bucket).
@@ -1794,6 +1909,9 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                 and (now - device.cooldown_start).total_seconds() < self._cooldown
             ):
                 self._availability_storage.record_offline(entity_id, elapsed, now)
+            # Unsuppress-edge marker is one-shot: an offline edge leaves the gap
+            # offline (observed state), and it must never credit a later slot.
+            device.suppression_gap_from = None
 
             # Degraded = not offline but battery low or stale
             if is_stale and not device.is_stale:

@@ -44,6 +44,10 @@ class DeviceState:
     # arrived yet (transient): skip the edge check so an unavailable sensor right after
     # boot is not read as a recovery.
     signal_edge_restored: bool = False
+    # Transient: suppressed_at of a suppression that just ended (unsuppress/expiry).
+    # The first unsuppressed tick credits the current slot's suppressed part with
+    # the observed state, then clears it (availability edge fill, not persisted).
+    suppression_gap_from: datetime | None = None
     # True once any signal reading has been classified (transient). Only the very
     # first reading seeds instantly; a post-gap re-entry into poor is debounced.
     signal_seen: bool = False
@@ -61,8 +65,15 @@ class DeviceState:
     monitored_since: datetime | None = None
     offline_event_count: int = 0
     total_offline_seconds: float = 0.0
+    # Completed suppression spans (seconds, clamped to monitored_since). Suppression
+    # is a maintenance window: its time is neither uptime nor downtime, so MTBF
+    # subtracts it from the monitored span (the live span is added while active).
+    total_suppressed_seconds: float = 0.0
     # Wall-clock instant suppression began for this device (None = not suppressed).
-    # Stamped at suppression onset, persisted so it survives restart. Used to book
+    # Stamped at suppression onset, persisted so it survives restart. Also the start
+    # of the live suppressed span (MTBF excludes it; booked into
+    # total_suppressed_seconds when suppression ends) and the in-progress outage's
+    # observed end while suppressed. Used to book
     # only the OBSERVED (pre-suppression) portion of an outage that recovers while
     # suppressed — suppressed time is a gap in the availability metric, so counting
     # it as downtime would make MTTR disagree with availability%.

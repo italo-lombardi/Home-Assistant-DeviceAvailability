@@ -18,7 +18,7 @@
         },
         "data_description": {
           "entities": "Entidades a monitorizar para disponibilidad. Estas se monitorizan completamente y se incluyen en todos los KPIs y alertas.",
-          "non_essential_entities": "Entidades que no afectan la puntuación de salud del grupo. Visibles en la tarjeta y contadas en los totales, pero excluidas de todos los KPIs (disponibilidad %, recuento sin conexión, MTBF, MTTR) y nunca activan alertas. Úsalo para dispositivos donde el tiempo de inactividad es aceptable — un TV, una impresora, un dispositivo de temporada."
+          "non_essential_entities": "Entidades que no afectan la puntuación de salud del grupo. Visibles en la tarjeta y contadas en los totales, pero excluidas de la disponibilidad %, el recuento sin conexión, el MTBF, el MTTR y los sensores de problemas principales (que tienen versiones no esenciales independientes). Los eventos siguen activándose para ellas en este grupo; los grupos combinados solo retransmiten entidades esenciales. Úsalo para dispositivos donde el tiempo de inactividad es aceptable — un TV, una impresora, un dispositivo de temporada."
         }
       },
       "combined": {
@@ -38,7 +38,7 @@
         },
         "data_description": {
           "labels": "Se supervisa toda entidad que lleve una de estas etiquetas — directamente o a través de su dispositivo. El grupo se vuelve a resolver automáticamente cuando etiqueta o desetiqueta entidades y dispositivos.",
-          "non_essential_label": "Los miembros que además lleven cualquiera de estas etiquetas se tratan como no esenciales: se muestran y se cuentan en los totales, pero se excluyen de todos los KPIs (disponibilidad %, recuento sin conexión, MTBF, MTTR) y alertas. Déjelo vacío para tratar a todos los miembros como esenciales."
+          "non_essential_label": "Las entidades con cualquiera de estas etiquetas se monitorizan como no esenciales: se muestran y se cuentan en los totales, pero quedan excluidas de la disponibilidad %, el recuento sin conexión, el MTBF, el MTTR y los sensores de problemas principales (que tienen versiones no esenciales independientes). Los eventos siguen activándose para ellas en este grupo; los grupos combinados solo retransmiten entidades esenciales. Se añaden como miembros incluso sin una etiqueta principal. Déjelo vacío para tratar a todos los miembros como esenciales."
         }
       },
       "monitoring": {
@@ -122,7 +122,7 @@
           "signal_enabled": "Habilitar monitoreo de intensidad de señal"
         },
         "data_description": {
-          "non_essential_entities": "Entidades que se muestran y cuentan en la tarjeta pero se excluyen de todos los KPIs (recuento sin conexión, disponibilidad %, MTBF, MTTR) y alertas. Útil para dispositivos que se espera que estén offline (TV en standby, impresora apagada entre trabajos).",
+          "non_essential_entities": "Entidades que no afectan la puntuación de salud del grupo. Visibles en la tarjeta y contadas en los totales, pero excluidas de la disponibilidad %, el recuento sin conexión, el MTBF, el MTTR y los sensores de problemas principales (que tienen versiones no esenciales independientes). Los eventos siguen activándose para ellas en este grupo; los grupos combinados solo retransmiten entidades esenciales. Úsalo para dispositivos donde el tiempo de inactividad es aceptable — un TV, una impresora, un dispositivo de temporada.",
           "bad_states": "Estados de entidad que indican que una entidad está sin conexión (p. ej. unavailable, unknown).",
           "cooldown": "Tiempo (en segundos) que una entidad debe permanecer en un estado incorrecto antes de marcarse como sin conexión. Evita falsas alarmas por desconexiones breves.",
           "staleness_threshold": "Si una entidad no ha cambiado de estado durante este número de minutos, se marca como degradada. Establezca 0 para deshabilitar.",
@@ -134,7 +134,7 @@
           "staleness_use_last_updated": "Cuando está activado, cualquier actualización de la entidad — incluidos los cambios que solo afectan a atributos o los informes repetidos con el mismo valor — reinicia el temporizador de obsolescencia. Cuando está desactivado (predeterminado), solo cuenta un cambio en el estado principal. Actívelo para dispositivos que informan a menudo pero rara vez cambian de valor (p. ej. temperatura o potencia que se mantiene estable).",
           "entities": "Entidades a monitorizar para disponibilidad. Estas se monitorizan completamente y se incluyen en todos los KPIs y alertas.",
           "labels": "Se supervisa toda entidad que lleve una de estas etiquetas — directamente o a través de su dispositivo. El grupo se vuelve a resolver automáticamente cuando etiqueta o desetiqueta entidades y dispositivos.",
-          "non_essential_label": "Los miembros que además lleven cualquiera de estas etiquetas se tratan como no esenciales: se muestran y se cuentan en los totales, pero se excluyen de todos los KPIs (disponibilidad %, recuento sin conexión, MTBF, MTTR) y alertas. Déjelo vacío para tratar a todos los miembros como esenciales.",
+          "non_essential_label": "Las entidades con cualquiera de estas etiquetas se monitorizan como no esenciales: se muestran y se cuentan en los totales, pero quedan excluidas de la disponibilidad %, el recuento sin conexión, el MTBF, el MTTR y los sensores de problemas principales (que tienen versiones no esenciales independientes). Los eventos siguen activándose para ellas en este grupo; los grupos combinados solo retransmiten entidades esenciales. Se añaden como miembros incluso sin una etiqueta principal. Déjelo vacío para tratar a todos los miembros como esenciales.",
           "signal_enabled": "Rastrear la intensidad de señal (dBm) para las entidades monitoreadas y alertar cuando la calidad de señal cae a 'deficiente'. Tras habilitar, se le pedirá vincular un sensor de señal y seleccionar el tipo de red para cada entidad."
         }
       },
