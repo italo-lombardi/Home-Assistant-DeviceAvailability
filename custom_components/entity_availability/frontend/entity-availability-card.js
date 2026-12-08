@@ -1373,6 +1373,7 @@ class EntityAvailabilityCardBase extends LitElement {
     });
     document.body.appendChild(tt);
     this._activeTooltip = tt;
+    this._tooltipAnchor = e.currentTarget;
     tt.getBoundingClientRect(); // force reflow so offsetHeight/offsetWidth are populated
     const rect = e.currentTarget.getBoundingClientRect();
     const ttH = tt.offsetHeight;
@@ -1389,6 +1390,13 @@ class EntityAvailabilityCardBase extends LitElement {
       this._activeTooltip.remove();
       this._activeTooltip = null;
     }
+    this._tooltipAnchor = null;
+  }
+
+  // A re-render can drop the hovered row without a mouseleave (browsers send none to
+  // a removed node), which would leave the fixed tooltip stranded on <body>.
+  updated(changed) {
+    if (this._activeTooltip && !this._tooltipAnchor?.isConnected) this._hideTooltip();
   }
 
   disconnectedCallback() {
