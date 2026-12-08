@@ -69,7 +69,8 @@ single entity can trip several at once. Most often going offline fires just
 `offline`. But because an offline entity stops sending readings, any axis that
 was *already* flagged sees "no data" as a recovery: an entity that was stale
 fires `stale_recovered`, and one on poor signal fires `signal_ok`, in the same
-poll it goes offline. Battery is the exception — its last-known level is
+poll it first reads unreachable (the start of its cooldown, ahead of the `offline`
+event itself). Battery is the exception — its last-known level is
 retained, so it stays quiet rather than falsely recovering.
 
 ---

@@ -241,3 +241,41 @@ async def test_restored_poor_edge_waits_for_a_reading_then_recovers(
     await c2._async_update_data()
     await hass.async_block_till_done()
     assert len(ok) == 1
+
+
+async def test_restored_stale_held_while_entity_unavailable_in_startup_grace(
+    mock_hass, mock_config_data
+) -> None:
+    """A restored stale flag is not read as a recovery while the entity is still
+    unavailable right after boot (A6 treats an unreachable entity as not stale).
+
+    MUTATION: drop the startup-grace hold -> bogus stale_recovered + stale re-fire.
+    """
+    hass = mock_hass
+    stale: list = []
+    rec: list = []
+    hass.bus.async_listen(EVENT_STALE, stale.append)
+    hass.bus.async_listen(EVENT_STALE_RECOVERED, rec.append)
+    entry = _stale_entry(mock_config_data)
+    entry.add_to_hass(hass)
+    old = _set_age(hass, 5)
+    saved_box.clear()
+    c1 = EntityAvailabilityCoordinator(hass, entry)
+    _wire(c1, None)
+    await c1._async_update_data()
+    c1.device_states[EID].last_changed = old
+    await c1._async_update_data()
+    await hass.async_block_till_done()
+    await c1._async_save_storage()
+    assert len(stale) == 1
+    hass.states.async_set(EID, STATE_UNAVAILABLE)
+    c2 = await _restart(hass, entry)
+    c2._startup_time = datetime.now(timezone.utc)  # inside the grace period
+    await c2._async_update_data()
+    await hass.async_block_till_done()
+    assert c2.device_states[EID].is_stale is True and rec == []
+    _set_age(hass, 5)  # integration loaded: same old last_changed
+    c2.device_states[EID].last_changed = old
+    await c2._async_update_data()
+    await hass.async_block_till_done()
+    assert len(stale) == 1 and rec == []

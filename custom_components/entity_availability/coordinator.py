@@ -1792,6 +1792,17 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                         "stale",
                     )
                 )
+            elif (
+                not is_stale
+                and device.is_stale
+                and is_bad
+                and self._startup_time is not None
+                and (now - self._startup_time).total_seconds() < STARTUP_GRACE_PERIOD
+            ):
+                # Restored stale flag + entity still unavailable right after boot: it
+                # cannot be judged yet. Hold the flag, or the restart fires a bogus
+                # stale_recovered and then re-fires stale once the entity loads.
+                pass
             elif not is_stale and device.is_stale:
                 device.is_stale = False
                 pending_events.append(
