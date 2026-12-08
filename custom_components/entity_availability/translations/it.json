@@ -18,7 +18,7 @@
         },
         "data_description": {
           "entities": "Entità da monitorare per la disponibilità. Sono completamente monitorate e incluse in tutti i KPI e gli avvisi.",
-          "non_essential_entities": "Entità che non influenzano il punteggio di salute del gruppo. Visibili sulla scheda e conteggiate nei totali, ma escluse da tutti i KPI (disponibilità %, conteggio offline, MTBF, MTTR) e non attivano mai avvisi. Da usare per dispositivi dove i tempi di inattività sono accettabili — una TV, una stampante, un dispositivo stagionale."
+          "non_essential_entities": "Entità che non influenzano il punteggio di salute del gruppo. Visibili sulla scheda e conteggiate nei totali, ma escluse da disponibilità %, conteggio offline, MTBF, MTTR e dai sensori principali dei problemi (che hanno versioni separate per le entità non essenziali). Gli eventi vengono comunque generati per queste entità in questo gruppo; i gruppi combinati inoltrano solo le entità essenziali. Da usare per dispositivi dove i tempi di inattività sono accettabili — una TV, una stampante, un dispositivo stagionale."
         }
       },
       "combined": {
@@ -38,7 +38,7 @@
         },
         "data_description": {
           "labels": "Ogni entità che porta una di queste etichette — direttamente o tramite il suo dispositivo — viene monitorata. Il gruppo si ricalcola automaticamente quando assegni o rimuovi etichette su entità e dispositivi.",
-          "non_essential_label": "I membri che portano anche una qualsiasi di queste etichette vengono trattati come non essenziali: mostrati e conteggiati nei totali, ma esclusi da tutti i KPI (disponibilità %, conteggio offline, MTBF, MTTR) e dagli avvisi. Lascia vuoto per trattare ogni membro come essenziale."
+          "non_essential_label": "Le entità che portano una qualsiasi di queste etichette vengono monitorate come non essenziali: mostrate e conteggiate nei totali, ma escluse da disponibilità %, conteggio offline, MTBF, MTTR e dai sensori principali dei problemi (che hanno versioni separate per le entità non essenziali). Gli eventi vengono comunque generati per queste entità in questo gruppo; i gruppi combinati inoltrano solo le entità essenziali. Vengono aggiunte come membri anche senza un'etichetta principale. Lascia vuoto per trattare ogni membro come essenziale."
         }
       },
       "monitoring": {
@@ -122,9 +122,9 @@
           "signal_enabled": "Abilita il monitoraggio della potenza del segnale"
         },
         "data_description": {
-          "non_essential_entities": "Entità mostrate e conteggiate nella scheda ma escluse da tutti i KPI (conteggio offline, disponibilità %, MTBF, MTTR) e avvisi. Utile per dispositivi che si prevede siano offline (TV in standby, stampante spenta tra un lavoro e l'altro).",
+          "non_essential_entities": "Entità che non influenzano il punteggio di salute del gruppo. Visibili sulla scheda e conteggiate nei totali, ma escluse da disponibilità %, conteggio offline, MTBF, MTTR e dai sensori principali dei problemi (che hanno versioni separate per le entità non essenziali). Gli eventi vengono comunque generati per queste entità in questo gruppo; i gruppi combinati inoltrano solo le entità essenziali. Da usare per dispositivi dove i tempi di inattività sono accettabili — una TV, una stampante, un dispositivo stagionale.",
           "labels": "Ogni entità che porta una di queste etichette — direttamente o tramite il suo dispositivo — viene monitorata. Il gruppo si ricalcola automaticamente quando assegni o rimuovi etichette su entità e dispositivi.",
-          "non_essential_label": "I membri che portano anche una qualsiasi di queste etichette vengono trattati come non essenziali: mostrati e conteggiati nei totali, ma esclusi da tutti i KPI (disponibilità %, conteggio offline, MTBF, MTTR) e dagli avvisi. Lascia vuoto per trattare ogni membro come essenziale.",
+          "non_essential_label": "Le entità che portano una qualsiasi di queste etichette vengono monitorate come non essenziali: mostrate e conteggiate nei totali, ma escluse da disponibilità %, conteggio offline, MTBF, MTTR e dai sensori principali dei problemi (che hanno versioni separate per le entità non essenziali). Gli eventi vengono comunque generati per queste entità in questo gruppo; i gruppi combinati inoltrano solo le entità essenziali. Vengono aggiunte come membri anche senza un'etichetta principale. Lascia vuoto per trattare ogni membro come essenziale.",
           "bad_states": "Stati delle entità che indicano che un'entità è offline (es. unavailable, unknown).",
           "cooldown": "Per quanto tempo (in secondi) un'entità deve rimanere in uno stato anomalo prima di essere contrassegnata come offline. Previene falsi allarmi da brevi disconnessioni.",
           "staleness_threshold": "Se un'entità non ha cambiato stato per questo numero di minuti, viene contrassegnata come degradata. Imposta 0 per disabilitare.",

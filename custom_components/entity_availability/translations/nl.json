@@ -18,7 +18,7 @@
         },
         "data_description": {
           "entities": "Entiteiten die worden gecontroleerd op beschikbaarheid. Deze worden volledig gemonitord en opgenomen in alle KPI's en waarschuwingen.",
-          "non_essential_entities": "Entiteiten die de gezondheidsscore van de groep niet beïnvloeden. Zichtbaar op de kaart en meegeteld in totalen, maar uitgesloten van alle KPI's (beschikbaarheid %, aantal offline, MTBF, MTTR) en activeren nooit waarschuwingen. Gebruik voor apparaten waarbij uitvaltijd acceptabel is — een TV, een printer, een seizoensapparaat."
+          "non_essential_entities": "Entiteiten die de gezondheidsscore van de groep niet beïnvloeden. Zichtbaar op de kaart en meegeteld in totalen, maar uitgesloten van beschikbaarheid %, aantal offline, MTBF, MTTR en de hoofdsensoren voor problemen (die aparte niet-essentiële versies hebben). Gebeurtenissen worden voor deze entiteiten in deze groep nog steeds geactiveerd; gecombineerde groepen geven alleen essentiële entiteiten door. Gebruik voor apparaten waarbij uitvaltijd acceptabel is — een TV, een printer, een seizoensapparaat."
         }
       },
       "combined": {
@@ -38,7 +38,7 @@
         },
         "data_description": {
           "labels": "Elke entiteit die een van deze labels draagt — rechtstreeks of via zijn apparaat — wordt bewaakt. De groep wordt automatisch opnieuw samengesteld wanneer je entiteiten en apparaten labelt of een label verwijdert.",
-          "non_essential_label": "Leden die ook een van deze labels dragen, worden als niet-essentieel behandeld: ze worden weergegeven en meegeteld in totalen, maar uitgesloten van alle KPI's (beschikbaarheid %, aantal offline, MTBF, MTTR) en waarschuwingen. Laat leeg om elk lid als essentieel te behandelen."
+          "non_essential_label": "Entiteiten die een van deze labels dragen, worden als niet-essentieel behandeld: ze worden weergegeven en meegeteld in totalen, maar uitgesloten van beschikbaarheid %, aantal offline, MTBF, MTTR en de hoofdsensoren voor problemen (die aparte niet-essentiële versies hebben). Gebeurtenissen worden voor deze entiteiten in deze groep nog steeds geactiveerd; gecombineerde groepen geven alleen essentiële entiteiten door. Ze worden als leden toegevoegd, ook zonder hoofdlabel. Laat leeg om elk lid als essentieel te behandelen."
         }
       },
       "monitoring": {
@@ -122,9 +122,9 @@
           "signal_enabled": "Signaalsterkte-monitoring inschakelen"
         },
         "data_description": {
-          "non_essential_entities": "Entiteiten die worden weergegeven en geteld op de kaart maar worden uitgesloten van alle KPI's (aantal offline, beschikbaarheid %, MTBF, MTTR) en meldingen. Handig voor apparaten die naar verwachting offline zijn (tv in standby, printer uit tussen taken).",
+          "non_essential_entities": "Entiteiten die de gezondheidsscore van de groep niet beïnvloeden. Zichtbaar op de kaart en meegeteld in totalen, maar uitgesloten van beschikbaarheid %, aantal offline, MTBF, MTTR en de hoofdsensoren voor problemen (die aparte niet-essentiële versies hebben). Gebeurtenissen worden voor deze entiteiten in deze groep nog steeds geactiveerd; gecombineerde groepen geven alleen essentiële entiteiten door. Gebruik voor apparaten waarbij uitvaltijd acceptabel is — een TV, een printer, een seizoensapparaat.",
           "labels": "Elke entiteit die een van deze labels draagt — rechtstreeks of via zijn apparaat — wordt bewaakt. De groep wordt automatisch opnieuw samengesteld wanneer je entiteiten en apparaten labelt of een label verwijdert.",
-          "non_essential_label": "Leden die ook een van deze labels dragen, worden als niet-essentieel behandeld: ze worden weergegeven en meegeteld in totalen, maar uitgesloten van alle KPI's (beschikbaarheid %, aantal offline, MTBF, MTTR) en waarschuwingen. Laat leeg om elk lid als essentieel te behandelen.",
+          "non_essential_label": "Entiteiten die een van deze labels dragen, worden als niet-essentieel behandeld: ze worden weergegeven en meegeteld in totalen, maar uitgesloten van beschikbaarheid %, aantal offline, MTBF, MTTR en de hoofdsensoren voor problemen (die aparte niet-essentiële versies hebben). Gebeurtenissen worden voor deze entiteiten in deze groep nog steeds geactiveerd; gecombineerde groepen geven alleen essentiële entiteiten door. Ze worden als leden toegevoegd, ook zonder hoofdlabel. Laat leeg om elk lid als essentieel te behandelen.",
           "bad_states": "Entiteitsstatussen die aangeven dat een entiteit offline is (bijv. unavailable, unknown).",
           "cooldown": "Hoe lang (in seconden) een entiteit in een slechte status moet blijven voordat deze als offline wordt gemarkeerd. Voorkomt valse alarmen bij korte verbindingsonderbrekingen.",
           "staleness_threshold": "Als een entiteit dit aantal minuten niet van staat is veranderd, wordt deze gemarkeerd als verslechterd. Stel in op 0 om uit te schakelen.",

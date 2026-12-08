@@ -766,6 +766,12 @@ class AvailabilitySensor(DedupCoordinatorSensor):
     # instead of the raw stored float (e.g. 99.23529%).
     _attr_suggested_display_precision = 1
     _attr_has_entity_name = True
+    # per_device is one {entity_id: %} entry per member: recording it stored a new
+    # attributes row on every member's 0.1 % drift and exceeds the recorder's
+    # 16 KB limit at ~300+ members (HA then drops the attributes). Unrecorded, it
+    # is also excluded from the write-dedup compare (same pattern as MTBF/MTTR),
+    # so it refreshes with the next write of the group value, not on its own.
+    _unrecorded_attributes = frozenset({"per_device"})
 
     def __init__(
         self,
@@ -850,6 +856,15 @@ class AvailabilitySensor(DedupCoordinatorSensor):
         if not have or total_time <= 0:
             return None
         return round(min(total_online / total_time, 1.0) * 100, 1)
+
+    def _ea_dedup_attrs(self) -> Any:
+        """Fold per_device MEMBERSHIP (not its drifting values) into the compare, so
+        a member joining/leaving (label groups) still publishes the live map."""
+        stored = super()._ea_dedup_attrs()
+        members = tuple(
+            sorted((self.extra_state_attributes or {}).get("per_device") or {})
+        )
+        return {**stored, "_ea_members": members}
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:

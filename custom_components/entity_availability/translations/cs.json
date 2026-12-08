@@ -18,7 +18,7 @@
         },
         "data_description": {
           "entities": "Entity sledované z hlediska dostupnosti. Jsou plně monitorovány a zahrnuty do všech KPI a upozornění.",
-          "non_essential_entities": "Entity, které neovlivňují skóre zdraví skupiny. Zobrazují se na kartě a započítávají se do celkových součtů, ale jsou vyloučeny ze všech KPI (dostupnost %, počet offline, MTBF, MTTR) a nikdy nevyvolávají upozornění. Používejte pro zařízení, u nichž je výpadek přijatelný — televizor, tiskárna, sezónní zařízení."
+          "non_essential_entities": "Entity, které neovlivňují skóre zdraví skupiny. Zobrazují se na kartě a započítávají se do celkových součtů, ale jsou vyloučeny z dostupnosti %, počtu offline, MTBF, MTTR a hlavních senzorů problémů (ty mají samostatné nedůležité verze). Události se pro ně v této skupině nadále spouštějí; kombinované skupiny přenášejí pouze základní entity. Používejte pro zařízení, u nichž je výpadek přijatelný — televizor, tiskárna, sezónní zařízení."
         }
       },
       "combined": {
@@ -38,7 +38,7 @@
         },
         "data_description": {
           "labels": "Sledována je každá entita, která nese některý z těchto štítků — ať už přímo, nebo prostřednictvím svého zařízení. Skupina se automaticky přepočítá, když entitám a zařízením štítky přidáte nebo odeberete.",
-          "non_essential_label": "Členové, kteří nesou i některý z těchto štítků, jsou považováni za nedůležité: zobrazují se a započítávají do celkových součtů, ale jsou vyloučeni ze všech KPI (dostupnost %, počet offline, MTBF, MTTR) i upozornění. Ponechte prázdné, chcete-li každého člena považovat za základního."
+          "non_essential_label": "Entity, které nesou některý z těchto štítků, jsou sledovány JAKO nedůležité: zobrazují se a započítávají do celkových součtů, ale jsou vyloučeny z dostupnosti %, počtu offline, MTBF, MTTR a hlavních senzorů problémů (ty mají samostatné nedůležité verze). Události se pro ně v této skupině nadále spouštějí; kombinované skupiny přenášejí pouze základní entity. Jsou přidány jako členové i bez hlavního štítku. Ponechte prázdné, chcete-li každého člena považovat za základního."
         }
       },
       "monitoring": {
@@ -123,9 +123,9 @@
         },
         "data_description": {
           "entities": "Entity sledované z hlediska dostupnosti. Jsou plně monitorovány a zahrnuty do všech KPI a upozornění.",
-          "non_essential_entities": "Entity zobrazené a započítané na kartě, ale vyloučené ze všech KPI (počet offline, dostupnost %, MTBF, MTTR) a upozornění. Vhodné pro zařízení, která mají být offline (TV v pohotovostním režimu, tiskárna vypnutá mezi úlohami).",
+          "non_essential_entities": "Entity, které neovlivňují skóre zdraví skupiny. Zobrazují se na kartě a započítávají se do celkových součtů, ale jsou vyloučeny z dostupnosti %, počtu offline, MTBF, MTTR a hlavních senzorů problémů (ty mají samostatné nedůležité verze). Události se pro ně v této skupině nadále spouštějí; kombinované skupiny přenášejí pouze základní entity. Používejte pro zařízení, u nichž je výpadek přijatelný — televizor, tiskárna, sezónní zařízení.",
           "labels": "Sledována je každá entita, která nese některý z těchto štítků — ať už přímo, nebo prostřednictvím svého zařízení. Skupina se automaticky přepočítá, když entitám a zařízením štítky přidáte nebo odeberete.",
-          "non_essential_label": "Členové, kteří nesou i některý z těchto štítků, jsou považováni za nedůležité: zobrazují se a započítávají do celkových součtů, ale jsou vyloučeni ze všech KPI (dostupnost %, počet offline, MTBF, MTTR) i upozornění. Ponechte prázdné, chcete-li každého člena považovat za základního.",
+          "non_essential_label": "Entity, které nesou některý z těchto štítků, jsou sledovány JAKO nedůležité: zobrazují se a započítávají do celkových součtů, ale jsou vyloučeny z dostupnosti %, počtu offline, MTBF, MTTR a hlavních senzorů problémů (ty mají samostatné nedůležité verze). Události se pro ně v této skupině nadále spouštějí; kombinované skupiny přenášejí pouze základní entity. Jsou přidány jako členové i bez hlavního štítku. Ponechte prázdné, chcete-li každého člena považovat za základního.",
           "bad_states": "Stavy entity označující, že je entity offline (např. unavailable, unknown).",
           "cooldown": "Jak dlouho (v sekundách) musí entity setrvat ve špatném stavu, než je označena jako offline. Zabraňuje falešným poplachům při krátkých výpadcích.",
           "staleness_threshold": "Pokud entity nezměnila stav po tento počet minut, je označena jako degradovaná. Nastavte na 0 pro vypnutí.",

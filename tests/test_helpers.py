@@ -183,6 +183,47 @@ async def test_build_signal_map_detects_sibling(hass: HomeAssistant) -> None:
     }
 
 
+def test_infer_network_type_percent_unit() -> None:
+    """A25: a %-unit signal sensor is 'percent', not dBm 'generic'; suffix wins."""
+    assert infer_network_type("sensor.plug_rssi", "%") == "percent"
+    assert infer_network_type("sensor.plug_rssi", "dBm") == "generic"
+    assert infer_network_type("sensor.x_lqi", "%") == "zigbee_lqi"
+
+
+async def test_build_signal_map_percent_unit(hass: HomeAssistant) -> None:
+    """A25: label-group auto map reads the unit from state, else the registry, so
+    a Tasmota %-RSSI at 10 % classifies poor (percent scale), not good (dBm)."""
+    hass.states.async_set("sensor.plug_rssi", "10", {"unit_of_measurement": "%"})
+    result = build_signal_map(hass, ["switch.plug"])
+    assert result["switch.plug"]["network_type"] == "percent"
+
+    # No state yet (startup): a device-sibling signal sensor found via the
+    # registry; its unit comes from the registry too.
+    entry = MockConfigEntry(domain="test")
+    entry.add_to_hass(hass)
+    dev = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={("test", "lamp")}
+    )
+    ent_reg = er.async_get(hass)
+    ent_reg.async_get_or_create(
+        "switch", "test", "lamp", suggested_object_id="lamp", device_id=dev.id
+    )
+    ent_reg.async_get_or_create(
+        "sensor",
+        "test",
+        "lamp_wifi",
+        suggested_object_id="lamp_wifi",
+        device_id=dev.id,
+        original_device_class="signal_strength",
+        unit_of_measurement="%",
+    )
+    result = build_signal_map(hass, ["switch.lamp"])
+    assert result["switch.lamp"] == {
+        "sensor": "sensor.lamp_wifi",
+        "network_type": "percent",
+    }
+
+
 async def test_build_signal_map_empty(hass: HomeAssistant) -> None:
     """No detectable signal sensors → empty map."""
     assert build_signal_map(hass, ["binary_sensor.nothing"]) == {}

@@ -1,6 +1,6 @@
 suppress:
   name: Suppress entity
-  description: Temporarily exclude an entity or entire group from availability monitoring and offline alerts.
+  description: Temporarily exclude an entity or entire group from availability monitoring and offline alerts. Suppressed time is also left out of the availability %, MTBF and MTTR.
   fields:
     entity_id:
       name: Entity
@@ -28,7 +28,7 @@ suppress:
 
 suppress_indefinitely:
   name: Suppress entity indefinitely
-  description: Exclude an entity or entire group from availability monitoring with no expiry. Use the unsuppress action to resume monitoring.
+  description: Exclude an entity or entire group from availability monitoring with no expiry. Suppressed time is also left out of the availability %, MTBF and MTTR. Use the unsuppress action to resume monitoring.
   fields:
     entity_id:
       name: Entity
@@ -64,7 +64,7 @@ unsuppress:
 
 reset_statistics:
   name: Reset statistics
-  description: Clear availability history and reliability counters (MTBF/MTTR, offline event count) for an entity or entire group. Use after known maintenance so it does not skew the numbers.
+  description: Clear availability history and reliability counters (MTBF/MTTR, offline event count) for an entity or entire group. Use to start fresh, for example after replacing hardware. For planned maintenance, suppress the entity instead; suppressed time is already excluded from the statistics.
   fields:
     entity_id:
       name: Entity

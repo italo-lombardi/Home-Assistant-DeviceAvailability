@@ -18,7 +18,7 @@
         },
         "data_description": {
           "entities": "Entitäten, die auf Verfügbarkeit überwacht werden. Diese werden vollständig überwacht und in alle KPIs und Warnungen einbezogen.",
-          "non_essential_entities": "Entitäten, die den Gesundheitsscore der Gruppe nicht beeinflussen. Auf der Karte sichtbar und in Gesamtzahlen gezählt, aber von allen KPIs (Verfügbarkeit %, Offline-Anzahl, MTBF, MTTR) ausgeschlossen und lösen nie Warnungen aus. Geeignet für Geräte, bei denen Ausfallzeiten akzeptabel sind — ein Fernseher, ein Drucker, ein Saisongerät."
+          "non_essential_entities": "Entitäten, die den Gesundheitsscore der Gruppe nicht beeinflussen. Auf der Karte sichtbar und in Gesamtzahlen gezählt, aber von allen KPIs (Verfügbarkeit %, Offline-Anzahl, MTBF, MTTR) und den Haupt-Problemsensoren ausgeschlossen (dafür gibt es separate nicht-wesentliche Versionen). Ereignisse werden für sie in dieser Gruppe weiterhin ausgelöst; kombinierte Gruppen leiten nur wesentliche Entitäten weiter. Geeignet für Geräte, bei denen Ausfallzeiten akzeptabel sind — ein Fernseher, ein Drucker, ein Saisongerät."
         }
       },
       "combined": {
@@ -38,7 +38,7 @@
         },
         "data_description": {
           "labels": "Jede Entität, die eines dieser Labels trägt — direkt oder über ihr Gerät — wird überwacht. Die Gruppe löst sich automatisch neu auf, wenn Sie Entitäten und Geräte mit einem Label versehen oder das Label entfernen.",
-          "non_essential_label": "Mitglieder, die zusätzlich eines dieser Labels tragen, werden als nicht-wesentlich behandelt: auf der Karte angezeigt und in Gesamtzahlen gezählt, aber von allen KPIs (Verfügbarkeit %, Offline-Anzahl, MTBF, MTTR) und Warnungen ausgeschlossen. Leer lassen, um jedes Mitglied als wesentlich zu behandeln."
+          "non_essential_label": "Entitäten mit einem dieser Labels werden als nicht-wesentlich überwacht: auf der Karte angezeigt und in Gesamtzahlen gezählt, aber von allen KPIs (Verfügbarkeit %, Offline-Anzahl, MTBF, MTTR) und den Haupt-Problemsensoren ausgeschlossen (dafür gibt es separate nicht-wesentliche Versionen). Ereignisse werden für sie in dieser Gruppe weiterhin ausgelöst; kombinierte Gruppen leiten nur wesentliche Entitäten weiter. Sie werden auch ohne Hauptlabel als Mitglieder hinzugefügt. Leer lassen, um jedes Mitglied als wesentlich zu behandeln."
         }
       },
       "monitoring": {
@@ -122,9 +122,9 @@
           "signal_enabled": "Signalstärke-Überwachung aktivieren"
         },
         "data_description": {
-          "non_essential_entities": "Entitäten, die auf der Karte angezeigt und gezählt werden, aber von allen KPIs (Offline-Anzahl, Verfügbarkeit %, MTBF, MTTR) und Benachrichtigungen ausgeschlossen sind. Nützlich für Geräte, die erwartungsgemäß offline sind (Fernseher im Standby, Drucker zwischen Aufträgen).",
+          "non_essential_entities": "Entitäten, die den Gesundheitsscore der Gruppe nicht beeinflussen. Auf der Karte sichtbar und in Gesamtzahlen gezählt, aber von allen KPIs (Verfügbarkeit %, Offline-Anzahl, MTBF, MTTR) und den Haupt-Problemsensoren ausgeschlossen (dafür gibt es separate nicht-wesentliche Versionen). Ereignisse werden für sie in dieser Gruppe weiterhin ausgelöst; kombinierte Gruppen leiten nur wesentliche Entitäten weiter. Geeignet für Geräte, bei denen Ausfallzeiten akzeptabel sind — ein Fernseher, ein Drucker, ein Saisongerät.",
           "labels": "Jede Entität, die eines dieser Labels trägt — direkt oder über ihr Gerät — wird überwacht. Die Gruppe löst sich automatisch neu auf, wenn Sie Entitäten und Geräte mit einem Label versehen oder das Label entfernen.",
-          "non_essential_label": "Mitglieder, die zusätzlich eines dieser Labels tragen, werden als nicht-wesentlich behandelt: auf der Karte angezeigt und in Gesamtzahlen gezählt, aber von allen KPIs (Verfügbarkeit %, Offline-Anzahl, MTBF, MTTR) und Warnungen ausgeschlossen. Leer lassen, um jedes Mitglied als wesentlich zu behandeln.",
+          "non_essential_label": "Entitäten mit einem dieser Labels werden als nicht-wesentlich überwacht: auf der Karte angezeigt und in Gesamtzahlen gezählt, aber von allen KPIs (Verfügbarkeit %, Offline-Anzahl, MTBF, MTTR) und den Haupt-Problemsensoren ausgeschlossen (dafür gibt es separate nicht-wesentliche Versionen). Ereignisse werden für sie in dieser Gruppe weiterhin ausgelöst; kombinierte Gruppen leiten nur wesentliche Entitäten weiter. Sie werden auch ohne Hauptlabel als Mitglieder hinzugefügt. Leer lassen, um jedes Mitglied als wesentlich zu behandeln.",
           "bad_states": "Entitätszustände, die anzeigen, dass eine Entität offline ist (z. B. unavailable, unknown).",
           "cooldown": "Wie lange (in Sekunden) eine Entität in einem schlechten Zustand bleiben muss, bevor sie als offline markiert wird. Verhindert Fehlalarme bei kurzen Verbindungsunterbrechungen.",
           "staleness_threshold": "Wenn eine Entität sich für diese Anzahl von Minuten nicht geändert hat, wird sie als beeinträchtigt markiert. Auf 0 setzen zum Deaktivieren.",

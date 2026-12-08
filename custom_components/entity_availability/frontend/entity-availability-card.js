@@ -2080,8 +2080,8 @@ class EntityAvailabilityCard extends EntityAvailabilityCardBase {
   }
 
   // Main-card-only: the entity-id set shouldUpdate() diffs against hass to decide
-  // whether to re-render. Stays on the card (the reliability card uses Lit's
-  // default change detection), so it is NOT part of the shared base.
+  // whether to re-render. Stays on the card (the reliability card has its own
+  // gate, _relShouldUpdate/_relWatchedIds), so it is NOT part of the shared base.
   _getAllEntityIds() {
     const group = this._config.group;
     if (this._isCombinedGroup()) {
@@ -2673,6 +2673,41 @@ class EntityAvailabilityReliabilityCard extends EntityAvailabilityCardBase {
 
   getCardSize() {
     return 3;
+  }
+
+  shouldUpdate(changedProps) {
+    return this._relShouldUpdate(changedProps);
+  }
+
+  // Re-render only when something this card shows changed — not on every HA
+  // state change (a 300-row table rebuild + sort per unrelated update burns
+  // tablet CPU). Anything other than a bare `hass` swap (config, requestUpdate)
+  // always renders. Watched: the group summary + offline-entities sensors, every
+  // row/member entity's state (names, detail rows) and the registries/locale.
+  _relShouldUpdate(changedProps) {
+    if (!this.hass) return false;
+    if (changedProps.size !== 1 || !changedProps.has("hass")) return true;
+    const oldHass = changedProps.get("hass");
+    if (!oldHass) return true;
+    const h = this.hass;
+    if (
+      oldHass.entities !== h.entities ||
+      oldHass.devices !== h.devices ||
+      oldHass.areas !== h.areas ||
+      oldHass.locale !== h.locale ||
+      oldHass.themes !== h.themes
+    ) return true;
+    return this._relWatchedIds().some((id) => oldHass.states[id] !== h.states[id]);
+  }
+
+  _relWatchedIds() {
+    const prefix = `sensor.entity_availability_${this._config?.group}`;
+    const attrs = (this._config && this._summaryState()?.attributes) || {};
+    const ids = new Set([`${prefix}_group_summary`, `${prefix}_offline_entities`]);
+    for (const k of Object.keys(attrs.reliability || {})) ids.add(k);
+    for (const k of Object.keys(attrs.reliability_non_essential || {})) ids.add(k);
+    for (const ms of Object.values(attrs.row_members || {})) for (const m of ms || []) ids.add(m);
+    return [...ids];
   }
 
   _summaryState() {

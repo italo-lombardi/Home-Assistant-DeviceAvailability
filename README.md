@@ -30,7 +30,7 @@ Monitor entity availability in Home Assistant. Track offline entities, availabil
 - **Recently offline / recovered sensors** -- track which entities went offline or recovered within a configurable time window
 - **Device name display** -- optionally show the HA device name instead of entity friendly name in offline/recovered sensor states
 - **Indefinite suppression** -- suppress an entity with no expiry via `suppress_indefinitely`
-- **Maintenance/suppression mode** -- temporarily exclude entities from monitoring
+- **Maintenance/suppression mode** -- temporarily exclude entities from monitoring: alerts are silenced and the suppressed time is left out of availability %, MTBF and MTTR
 - **Non-Essential entity level** -- mark entities as non-essential: shown on the card but excluded from KPIs (offline count, availability %, MTBF, MTTR) and problem sensors (individual groups still fire their bus events for them; combined groups do not relay them); useful for expected-offline devices (TV in standby, printer off between jobs) without needing a separate group
 - **Signal strength monitoring** -- optional per-group feature (disabled by default). Bind a signal sensor and select the network type for each entity. Supported protocols: Wi-Fi, Zigbee (LQI and RSSI/dBm), Z-Wave, Bluetooth, Thread, LTE/4G, 5G, LoRaWAN, Percentage (0–100%), Generic/RSSI. Auto-detects sensors via `SIGNAL_STRENGTH` device class or naming conventions (`*_linkquality` for Z2MQTT, `*_signal_strength` for BLE, `*_rssi`, `*_lqi`, `*_signal`). Fires `entity_availability_poor_signal` / `entity_availability_signal_ok` events.
 - **Custom Lovelace card** -- traffic-light status display with at-a-glance health overview
@@ -97,7 +97,7 @@ Membership is driven by Home Assistant **labels** instead of a hand-picked list.
 |-------|-------------|
 | Group Name | A descriptive name for this group (e.g., "Critical Sensors") |
 | Labels to Monitor | One or more labels. The group monitors every entity carrying any of them (direct entity label or its device's label). |
-| Non-Essential Labels | *(optional)* Entities carrying any of these labels are monitored **as non-essential** — shown and counted in totals, but excluded from all KPIs and problem sensors (the group still fires bus events for them). They are added as members even if they carry none of the main labels (same as a classic group's non-essential field). Leave empty to treat every member as essential. |
+| Non-Essential Labels | *(optional)* Entities carrying any of these labels are monitored **as non-essential** — shown and counted in totals, but excluded from all KPIs (offline count, availability %, MTBF, MTTR) and problem sensors (the group still fires bus events for them; combined groups do not relay them). They are added as members even if they carry none of the main labels (same as a classic group's non-essential field). Leave empty to treat every member as essential. |
 
 After this step the wizard continues through the **same** monitoring, battery, and signal steps as a static group. Because the member set is dynamic, battery and signal sensors are **auto-detected per member**; open the group's options any time to review or override the bindings for the currently-resolved members.
 
@@ -190,7 +190,7 @@ A mapping you set always wins over an entity's own battery reading — even when
 When signal strength monitoring is enabled, a mapping step appears for each monitored entity. For each entity you can:
 
 - **Select a signal sensor** — supports `sensor`, `input_number`, and `number` domains. Auto-detects sensors via `SIGNAL_STRENGTH` device class or naming conventions (`*_linkquality` for Zigbee2MQTT, `*_signal_strength` for Bluetooth, `*_rssi`, `*_lqi`, `*_signal`). Also strips known HA suffixes (`_last_seen`, `_last_updated`) before matching — so `sensor.device_last_seen` correctly suggests `sensor.device_linkquality`.
-- **Choose the network type** — selects the correct quality thresholds (good / ok / poor). **Auto-inferred**: sensors ending in `_linkquality` or `_lqi` default to "Zigbee (LQI)" automatically — no manual selection needed for Z2MQTT devices.
+- **Choose the network type** — selects the correct quality thresholds (good / ok / poor). **Auto-inferred**: sensors ending in `_linkquality` or `_lqi` default to "Zigbee (LQI)" automatically — no manual selection needed for Z2MQTT devices. A sensor reporting in `%` (e.g. a Tasmota RSSI percentage) is also pre-selected as "Percentage" — in the setup and options wizard defaults and, for **label groups** (whose signal sensors are auto-detected per member), in the detected mapping itself. Anything else falls back to Generic/RSSI (dBm); you can change it in the group's options.
 - **Leave the sensor empty** — skips signal monitoring for that entity.
 
 Supported network types and thresholds:
@@ -243,10 +243,10 @@ For example, a group named "Security Devices" produces the slug `security_device
 | `sensor..._low_battery` | Sensor | Comma-separated list of low battery entities (`"None"` when all OK) | Per-entity battery levels, count |
 | `sensor..._low_battery_count` | Sensor | Number of entities with low battery | — |
 | `sensor..._group_summary` | Sensor | Total entity count in the group | total_entities, online, offline, suppressed, battery_powered, low_battery |
-| `sensor..._availability_today` | Sensor | Group availability % for today | Per-entity availability breakdown |
-| `sensor..._availability_3d` | Sensor | Group availability % over 3 days | Per-entity availability breakdown |
-| `sensor..._availability_5d` | Sensor | Group availability % over 5 days | Per-entity availability breakdown |
-| `sensor..._availability_7d` | Sensor | Group availability % over 7 days | Per-entity availability breakdown |
+| `sensor..._availability_today` | Sensor | Group availability % for today | Per-entity availability breakdown (`per_device`; live only — not stored in recorder history) |
+| `sensor..._availability_3d` | Sensor | Group availability % over 3 days | Per-entity availability breakdown (`per_device`; live only — not stored in recorder history) |
+| `sensor..._availability_5d` | Sensor | Group availability % over 5 days | Per-entity availability breakdown (`per_device`; live only — not stored in recorder history) |
+| `sensor..._availability_7d` | Sensor | Group availability % over 7 days | Per-entity availability breakdown (`per_device`; live only — not stored in recorder history) |
 | `sensor..._mtbf` | Sensor (Diagnostic, disabled by default) | Group mean MTBF in hours (mean time between failures) | `total_offline_events`, `per_device` (`mtbf_hours`, `offline_events`) |
 | `sensor..._mttr` | Sensor (Diagnostic, disabled by default) | Group mean MTTR in minutes (mean time to recovery / average outage length) | `total_offline_events`, `per_device` (`mttr_minutes`, `offline_events`) |
 | `binary_sensor..._any_offline` | Binary Sensor (Problem) | ON when at least one essential entity is offline | `offline_entities`, `offline_count` (one per device row when collapsed, same as `offline_count` sensor) |
@@ -382,9 +382,9 @@ Each is its own sensor (rather than one sensor with attributes) so MTBF and MTTR
 
 - Values stay empty until an entity has completed at least one full offline→recovery cycle. A device that has never failed shows `null` (you can't measure "time between failures" with zero failures) and is left out of the group average.
 - The counters are all-time and event-driven — no extra database or storage growth, and no long-term statistics generated.
-- Reset them any time with the [`reset_statistics`](#entity_availabilityreset_statistics) action (e.g. after planned maintenance).
-- The math, for reference: `MTBF hours = (time monitored − total downtime) / number of failures / 3600`; `MTTR minutes = total downtime / number of failures / 60`.
-- Downtime is booked only for what was actually observed: an outage never counts before monitoring began or beyond a backward clock jump, and an outage that spans suppression counts only its observed portion — before suppression began and after it ends — while the suppressed span itself is excluded (matching the availability %), including for an outage that started while the device was suppressed. See **[BEHAVIOR_REFERENCE.md §11](BEHAVIOR_REFERENCE.md)** for the full rules.
+- Reset them any time with the [`reset_statistics`](#entity_availabilityreset_statistics) action. For planned maintenance, [suppress](#entity_availabilitysuppress) the entities instead — suppressed time is excluded from MTBF and MTTR automatically, so no reset is needed.
+- The math, for reference: `MTBF hours = (time monitored − suppressed time − total downtime) / number of failures / 3600`; `MTTR minutes = total downtime / number of failures / 60`.
+- Downtime is booked only for what was actually observed: an outage never counts before monitoring began or beyond a backward clock jump, and suppressed time is excluded from both metrics (in line with the availability %, to within its 5-minute slots): an outage that spans suppression counts only its observed portion — before suppression began and after it ends — an outage that starts and ends entirely inside a suppression is not counted at all, and suppressed time does not count as uptime for MTBF, so a device suppressed for a long time does not see its MTBF grow while suppressed. Event payloads (`downtime_seconds`, `offline_since`) still describe the full physical outage. See **[BEHAVIOR_REFERENCE.md §11](BEHAVIOR_REFERENCE.md)** for the full rules.
 
 ---
 
@@ -418,7 +418,7 @@ For example, a combined group named "All Devices" produces the slug `all_devices
 | `sensor..._affected_areas_recently_offline` | Sensor | Areas where ≥1 entity went offline within the relevant source group's recovery window (`"None"` when none) | `areas` (list), `count` |
 | `sensor..._affected_areas_recently_recovered` | Sensor | Areas where all entities are back online and most recent recovery is within the relevant source group's recovery window (`"None"` when none) | `areas` (list), `count` |
 
-Suppressed entities are excluded from offline/alert counts in combined sensor states. Their availability history continues to count toward group availability averages.
+Suppressed entities are excluded from offline/alert counts in combined sensor states. Downtime recorded before a suppression still counts toward group availability averages; the suppressed time itself is left out (see [How Availability % Works](#how-availability--works)).
 
 > **Note:** Combined groups do not create dedicated stale sensors (`stale_count`, `stale_entities`, `any_stale`). Stale data is available via the `stale` attribute on `sensor..._combined_summary`.
 
@@ -457,7 +457,7 @@ The available windows are **today** (the current calendar day, from local midnig
 
 The integration samples each entity's state in the background. If online, that time counts toward its availability. If offline, it doesn't.
 
-**Group availability** is the average of all monitored entities in the group, including suppressed ones. Suppressing an entity silences its alerts and stops recording new offline time — it does not retroactively remove past downtime from the availability calculation. The group % only improves as the entity's offline buckets age out of the rolling window.
+**Group availability** is the average of all monitored entities in the group, including suppressed ones. Suppressing an entity silences its alerts and records nothing while it is suppressed — that time is left out of the availability % (and of MTBF/MTTR) rather than counted as up or down. Availability is stored in 5-minute slots, so the slots where a suppression starts and ends take the state observed at that edge: a healthy device suppressed for maintenance on a running system stays at 100 %. It does not retroactively remove downtime recorded before the suppression. The group % only improves as the entity's offline buckets age out of the rolling window.
 
 **Example:** 3 entities monitored over 24 hours. Entity A was offline all day (0%), B and C were always online (100%). Group availability = 66.7%.
 
@@ -500,7 +500,7 @@ data:
 
 > **Group field:** When both `entity_id` and `group` are provided, the suppression is scoped to that group only — the entity remains monitored in any other groups it belongs to. When only `entity_id` is provided, the entity is suppressed in all groups that monitor it. In the Actions UI, the `group` field shows a dropdown of all Entity Availability config entries. In YAML automations you can use either the group name or the config entry ID. Picking a **combined** group (or passing its config entry ID, name or slug) applies the action to every member group it combines — e.g. `reset_statistics` on a combined group resets each member group's own statistics, which other combined groups sharing those members also see. If a regular group has the same name as a combined group, the name targets the regular group.
 
-**Use case:** Suppress monitoring during planned maintenance, firmware updates, or known downtime. Suppressing an entity silences offline alerts and stops accumulating new offline time — it does not remove past downtime from the availability %. Use `reset_statistics` after unsuppressing if you want to clear the historical record.
+**Use case:** Suppress monitoring during planned maintenance, firmware updates, or known downtime. Suppressing an entity silences offline alerts, and the suppressed time is excluded from the availability %, MTBF and MTTR — it does not remove downtime recorded before the suppression. Use `reset_statistics` only if you want to clear the historical record.
 
 ![Suppress Entity Action](assets/09_suppress_entity_action.png)
 
@@ -572,7 +572,7 @@ data:
   group: Security Devices
 ```
 
-**Use case:** Run after planned maintenance (firmware flash, deliberate power-down) so a known outage does not permanently drag down the availability % or skew MTBF/MTTR.
+**Use case:** Start fresh after replacing hardware or fixing a long-running problem, so old history no longer drags down the availability % or skews MTBF/MTTR. For planned maintenance (firmware flash, deliberate power-down), use `suppress` instead — suppressed time is already excluded from the statistics.
 
 ---
 
@@ -877,6 +877,8 @@ Each row is **clickable** (opens the entity's more-info dialog) and supports the
 `entity_detail` hover-tooltip / inline detail as the main card. The header shows a
 status icon + an "N Offline" / "All OK" summary, matching the main card.
 
+> **Redraws:** the card re-renders only when something it shows changes — the group's summary or offline-entities sensor, one of the listed entities' states, the registries, language or theme — not on every unrelated Home Assistant state change, so large tables stay light on tablets.
+>
 > **Freshness:** MTBF, MTTR and availability figures refresh when a device's
 > offline-event count changes (next outage or recovery), not on every background
 > tick — a value can briefly lag on a very quiet group. This avoids redundant

@@ -56,7 +56,13 @@ chosen when the group is created:
   next save, exactly as removing an entity from a static group would — re-adding
   the label starts its history fresh; (2) battery and signal sensors are
   auto-detected per member (a per-entity manual override can still be set in the
-  group's options against whatever members are resolved at that moment).
+  group's options against whatever members are resolved at that moment). The
+  detected signal sensor's network type is inferred from its entity id (`_linkquality`
+  / `_lqi` → Zigbee LQI), else from its unit — `%` → Percentage — else Generic/RSSI
+  (dBm). The unit is read from the live state, falling back to the entity registry
+  when the state does not exist yet (startup). The same inference pre-selects the
+  network type in the setup and options wizards. A `%` sensor read on the dBm scale
+  would classify 10 % as good and never fire `poor_signal`.
 
 
 Every event says which group it came from, in an `entry_id` field — a unique
@@ -146,6 +152,10 @@ entity enters a configured bad state (or goes missing)
   when the event fired.
 - **recovered** fires when the entity comes back; `downtime_seconds` is the
   measured outage, and `offline_count`/`offline_entities` already exclude it.
+- **Suppression.** A suppressed entity is left out of the offline counts and
+  alerts, and its suppressed time is left out of the availability bar (§10) and of
+  MTBF/MTTR (§11). `offline_since` and the recovery event's `downtime_seconds`
+  still describe the full physical outage, suppressed part included.
 - **Recorder limit on `offline_count` attributes.** The `offline_count` sensor
   publishes one top-level attribute per offline entity (`offline`, `since`,
   `last_recovery`, `last_downtime_seconds`; roughly 200 bytes each). With about
@@ -577,6 +587,20 @@ Source of truth: `custom_components/entity_availability/storage.py`
 by 5-minute buckets of online seconds. Selectable windows: `today`, `24h`, `3d`,
 `5d`, `7d` (default selection `today` + `7d`). Each selected window creates one
 `sensor.*_availability_<window>`; selecting none creates no availability sensor.
+While an entity is suppressed no buckets are written for it, so that stretch is
+left out of the percentage (neither online nor offline); MTBF/MTTR exclude it
+too (§11). Downtime recorded before the suppression is not removed. Buckets are
+5-minute slots, so the two slots where a suppression starts and ends are partly
+suppressed: each takes the state observed at that edge. At suppression start the
+rest of the slot is credited online if the entity is not offline (an entity still
+inside its cooldown counts as online, as everywhere on the bar); on the first
+refresh after suppression ends (unsuppress or expiry) the suppressed part of the
+current slot is credited online if the entity is online or in cooldown, and left
+offline if it is offline. So in normal operation a healthy device suppressed for maintenance stays
+at 100 %, and an entity that is down at the edge is not credited for it. (The
+start-of-suppression top-up applies only when the last refresh wrote the current
+slot; after a long stall, or for an entity with no bucket yet, the start slot can
+still read slightly below 100 %.)
 A newly monitored entity's first bucket credits the part of its 5-minute slot
 before monitoring began with the entity's first observed state, so a healthy new
 entity reads 100 % from the start rather than ~10 % for its first five minutes.
@@ -674,23 +698,41 @@ of a **non-negative, in-window** downtime. The rules below all serve it:
 - **Backward clock.** A downtime delta can never be negative; a backward wall-clock
   jump (NTP correction, RTC-less host) books zero, never a negative that would
   inflate MTBF or show a negative MTTR.
-- **Suppressed outages are counted, but only the observed part.** If a device goes
-  down and recovers while suppressed, the outage **does** count toward reliability
-  (suppression gates alerting and fleet averages, not a device's physical truth —
-  otherwise suppressing a flaky device during its worst outages would launder it
-  into good numbers). Only the portion observed **outside** suppression is booked as
-  downtime — the part before suppression began **and** any part after it ends if the
-  device is still down — because the availability percentage records nothing during
-  suppression; counting the suppressed span would make the two metrics disagree on
-  the same outage. An outage can never *open* while suppressed: a device that goes
-  down while suppressed opens its outage once suppression ends, and only the part
-  after suppression ended is booked, even though its "offline since" is the moment
-  it actually went down. Suppressing and unsuppressing it more than once before the
-  outage opens books each observed (unsuppressed) stretch once. The device's
-  displayed "offline since" and the recovery event's `downtime_seconds` stay the full
-  physical outage; only the reliability counter excludes the suppressed interval.
+- **Suppressed time is excluded — from MTBF, MTTR and the availability bar
+  alike.** Suppression is a maintenance window: while an entity is suppressed the
+  availability bar records no buckets, and reliability stops its clock the same
+  way, so the three metrics treat the same stretch of time alike (the availability
+  bar works in 5-minute slots, so it can differ from MTBF/MTTR by up to a slot at
+  each edge; see §10).
+  - **MTTR / downtime.** Only the portion of an outage observed **outside**
+    suppression is booked as downtime — the part before suppression began **and**
+    any part after it ends if the device is still down. An outage can never *open*
+    while suppressed: a device that goes down while suppressed opens its outage once
+    suppression ends, and only the part after suppression ended is booked, even
+    though its "offline since" is the moment it actually went down. Suppressing and
+    unsuppressing it more than once before the outage opens books each observed
+    (unsuppressed) stretch once.
+  - **MTBF / uptime.** Observed uptime is *time monitored − booked downtime −
+    the in-progress outage − suppressed time*. Suppressed time is kept per device as
+    `total_suppressed_seconds` (persisted; files saved before 0.8.3 load as 0, so
+    suppressions that already ended are not back-filled and a suppression still
+    active at upgrade counts from its recorded start; cleared by `reset_statistics`) plus the live stretch while a suppression is
+    active. Without this a suppressed device would keep earning "uptime", and one
+    suppressed forever would show an MTBF that grows forever. A timed suppression
+    is counted up to its expiry time, so one that expired while Home Assistant was
+    down is booked on the first refresh after restart, up to its end time rather
+    than up to the restart.
+  - **Outages entirely inside suppression are not counted** — no event count and
+    no downtime. Suppressing a device means "ignore this device for now", so an
+    outage that starts and ends while it is suppressed is deliberately invisible to
+    reliability, as it is to alerts and to the availability bar.
+  - **Events are unchanged.** The device's displayed "offline since" and the
+    recovery event's `downtime_seconds` stay the full physical outage; only the
+    reliability counters and the availability bar exclude the suppressed interval.
+  - There is no option to count suppressed time. For planned maintenance, suppress
+    the entity; `reset_statistics` afterwards is no longer needed.
 - **Reset while down.** `reset_statistics` forgets the past (completed outages,
-  booked downtime, buckets) but not the present: a device offline at reset time
+  booked downtime, suppressed time, buckets) but not the present: a device offline at reset time
   carries its live outage across as post-reset outage #1. One corollary — if that
   device is also suppressed at reset time and later recovers while still suppressed,
   its (never-observed-unsuppressed) outage is dropped and MTBF/MTTR return to `None`

@@ -4,37 +4,60 @@ All notable changes to this project will be documented in this file.
 
 ## [0.8.3] - Unreleased
 
+### Changed
+- **Suppression is a maintenance window.** Suppressed time is excluded from MTBF (it counted as uptime), MTTR and availability %. Event `downtime_seconds` still shows the full outage.
+- **`any_low_battery` turns off when its only low device goes offline** (matches `low_battery_count`).
+- **Availability `per_device` is no longer recorded** (exceeded the 16 KB recorder limit on large groups; live value unchanged).
+
 ### Fixed
-- **Unsaved state is now flushed when Home Assistant stops.** Home Assistant does not unload integrations on shutdown, so the final save only ran on reload/unload; a restart could lose up to 5 minutes of changes — a recovery (re-firing `recovered` after boot and inflating MTTR), a suppression, a statistics reset, or the latest availability buckets. The group now saves any unsaved change on HA stop, matching the 0.7.1 promise that final state is flushed on shutdown.
-- **Combined groups keep following their member groups after a member is edited.** Editing a member group's options reloads it with a new coordinator; combined entities stayed attached to the old one. The combined `any_offline` binary sensor froze once its members were reloaded, and every reload leaked the old coordinator. Combined entities now re-subscribe to the new coordinator immediately, release the old one, never reuse the old member's cached device map, and go `unavailable` when all members are unloaded.
-- **Combined sensors no longer write recorder rows for unrecorded attribute changes.** They were polled by Home Assistant every 30 s, bypassing the write de-duplication, so each change to an unrecorded attribute (e.g. a signal level moving within the same band) wrote a new history row. They are now push-updated only, like the per-group sensors; entity lists, names and the per-member `groups` breakdown still republish when only they change.
-- **Card: collapsed non-essential rows are hidden when non-essential display is off.** With device collapse on, a non-essential device's row stayed visible when the listed member was not the row's representative entity. On combined cards a suppressed non-essential entity was shown among the essential rows; the combined summary's `non_essential_entities` now includes suppressed entities, matching the per-group summary. When the same entity is non-essential in one member group and essential in another (two rows), the card now hides only the non-essential row, using the new unrecorded `non_essential_rows` attribute (row keys); previously the essential row was hidden too.
-- **Combined cards show and can undo indefinite suppressions.** The combined summary's `suppressed_until` omitted entities suppressed without an end time (what the card's own suppress button does), so the card showed them as unsuppressed and could not unsuppress them. They are now listed with `null`, matching the per-group summary. Suppression on a combined card is matched by row, so suppressing an entity in one member group no longer marks that entity's row from another member group as suppressed.
-- **MTTR no longer counts suppressed time for an outage that started while suppressed.** A device that went down while suppressed and was still down when suppression ended (expiry or unsuppress) had the whole outage booked as downtime, suppressed part included, so MTTR read e.g. 60 min instead of the 10 min observed after suppression. Only the observed part (any bad time before suppression began plus the time after it ended, each stretch once even across repeated suppress/unsuppress) is now booked, and MTBF while such an outage is still open no longer counts the suppressed span either, as documented since 0.8.0; `offline_since` and the recovery event's `downtime_seconds` still show the full physical outage.
-- **An offline entity no longer also goes stale.** With staleness on, an entity that stayed unavailable longer than the stale threshold fired a `stale` event on top of `offline` (and a `stale_recovered` when it came back), and was counted in the `stale` event payload and the combined group's stale counts while the per-group stale sensors showed 0. Stale now applies only to reachable entities, as documented.
-- **`stale_recovered` now reports when the data went stale.** Its `stale_since` carried the time of the fresh update that ended the stale period, so "stale for X min" notifications showed about 0. It now matches the `stale` event's `stale_since`, as documented.
-- **Signal sensors flapping between poor and unavailable no longer spam events.** Each reading after an unavailable/unknown gap committed instantly, skipping the 60 s debounce, so a marginal link fired `poor_signal`/`signal_ok` pairs every few seconds. A poor reading after a gap now has to hold for the full 60 s like any other move into poor.
-- **A newly monitored entity no longer starts at ~10 % availability.** Its first 5-minute slot counted the part before monitoring began as offline, so a healthy new entity (new group, new member, or newly labelled) read 10–12 % for its first five minutes. That lead-in is now credited with the entity's first observed state.
-- **Group Summary entity lists no longer freeze when counts stay flat.** When one entity went low-battery, stale or poor-signal as another cleared in the same refresh (count unchanged), or a display name changed, the summary's unrecorded lists kept the old entity until some count moved, so the card showed the wrong device. These changes now publish, as they already did for combined groups in 0.8.3.
-- **A signal reading hovering at the good/ok edge no longer rewrites the summary every refresh.** The combined summary republished each time a reading wobbled across the good/ok cutoff (that edge has no debounce), only to move the unrecorded `ok_signal_entities` list. That list now refreshes with the next real change instead.
-- **Label groups follow entity renames and enable/disable.** Membership was re-resolved only when labels changed, so a renamed labelled entity stayed monitored under its old id (offline forever) and its new id was not picked up, and disabling or re-enabling one did not update the group until a restart or an unrelated label edit. Entity-id, enabled/disabled and device changes now re-resolve membership too.
-- **Combined groups merge a shared entity with label groups correctly.** A label group's auto-detected signal sensor was invisible to the combined merge, so an entity shared with a classic group of identical settings was split into two rows (listed and counted twice in places). The merge now uses the label group's live signal map.
-- **Turning battery monitoring off clears low-battery flags.** With `battery_threshold` set to 0, a device that was low at the time (or restored as low from storage) kept `any_low_battery` on and `low_battery_count` at 1 forever, since the flag only cleared on a numeric reading. It now clears silently on the next refresh (no `battery_ok` event).
-- **MTBF is no longer stuck at 0.0 for entities suppressed before their first refresh or restored without a monitoring start.** Such an entity had no monitoring start time, so MTBF read 0.0 (and stayed 0.0 after later outages) until its statistics were reset. It now starts counting uptime from its first refresh.
-- **A change made while a save is in progress is no longer lost.** The "unsaved changes" flag was cleared after the disk write, so a suppression, statistics reset or similar made during that moment was never saved if nothing else changed afterwards (including the final flush on shutdown). A failed or cancelled save now also stays marked unsaved so it is retried.
-- **Editing a group's options can no longer empty it.** Clearing both entity fields and saving was accepted (the setup form rejects it), leaving a group that monitored nothing. The options form now shows "You must select at least one entity." in all 29 languages.
-- **Restarts no longer re-fire `stale` and `poor_signal` for ongoing conditions.** Whether an entity was stale or had poor signal was not saved, so after every Home Assistant restart each still-stale or still-poor entity fired its event again (and a condition that ended during the downtime never fired its recovery). Both flags (and the time the data went stale) are now saved and restored.
-- **The Group Summary's live MTTR refreshes when an outage recovers while suppressed.** The unrecorded `reliability` map only republished on a new offline event, so a recovery that booked downtime left the card showing the old MTTR until something else changed. A recovery (or suppression change) now publishes it.
-- **Card: a hover tooltip no longer gets stuck on screen.** When a refresh removed the hovered row (e.g. the entity recovered), the browser sent no mouse-leave, so the tooltip stayed on the page until the next hover. The card now removes it after the re-render.
-- **Reliability no longer books a phantom spell after a suppressed recovery.** A device that went bad, was suppressed, and recovered while suppressed kept its old cooldown start, so its next outage was back-dated to the dead spell and MTTR counted the gap. The cooldown now clears when the spell ends under suppression. Entities restored from old (pre-0.8) storage without a monitoring start also keep their observed outage time, and a restored poor-signal edge whose sensor never returns is dropped silently after startup instead of being kept forever.
-- **Combined counts agree with each other.** The combined `any_offline` binary sensor listed and counted an entity offline in two member groups twice, listed every entity of a collapsed device instead of one row, and its on/off state could disagree with its own attributes for a shared entity offline in only one member group (state, attributes and `offline_count` now read the same combined rows); the combined `recently_offline`/`recently_recovered` `count` attribute counted an entity split into two rows (different member settings) twice; and the combined summary's `total_entities` counted hidden collapsed siblings. All three now match `offline_count` and the summary's own row counts.
-- **Actions now work on combined groups.** Picking a combined group in the action editor's Group dropdown (suppress, suppress indefinitely, unsuppress, reset statistics) logged "Group not found" and did nothing while reporting success. Targeting a combined group by entry ID, name or slug now applies the action to every member group of the combined group (a regular group of the same name still takes precedence).
-- **`any_low_battery` / `any_offline` binary sensors agree with the count sensors.** A low-battery device that went offline kept `any_low_battery` on while `low_battery_count` read 0, and with device collapse on, the binaries' `*_entities`/`*_count` attributes listed every entity on a device instead of one row. The binaries (essential and non-essential) now use the same rules and rows as their count sensors. **Behaviour change:** `any_low_battery` turns off when its only low device goes offline.
-- **Card suppress buttons clear the whole row.** With device collapse on, Suppress Offline / Suppress All and the row bell suppressed only one entity of a device row (the list names a different member than the row), so the row stayed red. They now cover every entity in the row. On combined cards they target the combined group itself, so an entity shared by member groups is suppressed in all of them, low-battery-only entities are included, and Unsuppress All no longer touches groups outside the combined group.
-- **Combined groups no longer drop events for entities shared between member groups.** The combined relay only accepted the event from the member group with the lowest internal ID, so when that group had not confirmed the change itself (longer cooldown, startup grace, or different battery/stale/signal thresholds), the combined `offline`, `low_battery`, `stale`, `poor_signal` events and their recoveries were silently lost. The relay now follows the combined group's own row for the entity (what its counts show): the going-bad event is relayed once when that row goes bad and the recovery once when it is good again, and the relayed count always includes the entity, and a member's recovery is never relayed without a matching going-bad event.
+**Reliability & availability**
+- Availability bar under-read at suppression edges; edge slots now take the observed state.
+- MTTR counted the suppressed part of outages that began while suppressed.
+- Phantom outage after a recovery while suppressed.
+- MTBF stuck at 0.0 for entities without a monitoring start.
+- New entities started at ~10 % availability.
+- Live MTTR in the Group Summary didn't refresh after a suppressed recovery.
+
+**Saving & restarts**
+- Unsaved changes are flushed on HA stop.
+- A change made during a save was lost; failed saves are retried.
+- Restarts re-fired `stale` / `poor_signal` for ongoing conditions.
+
+**Events & sensors**
+- Offline entities also went stale.
+- `stale_recovered` reported the wrong `stale_since`.
+- Signal flapping to unavailable skipped the 60 s debounce and spammed events.
+- `any_low_battery` / `any_offline` disagreed with their count sensors.
+- Group Summary lists froze when counts stayed flat.
+- Battery threshold 0 kept old low-battery flags forever.
+- `%`-unit signal sensors read on the dBm scale (label groups and the setup default).
+
+**Combined groups**
+- Stopped following member groups after a member was edited.
+- Wrote history rows for unrecorded-only changes.
+- Good/ok signal wobble rewrote the summary every refresh.
+- Counts disagreed (shared entities counted twice, collapsed siblings counted).
+- Relay dropped events for shared entities, or relayed recoveries without a matching offline.
+- Label-group entities shared with a classic group were split into two rows.
+- Actions (suppress, unsuppress, reset) did nothing on combined groups; now apply to every member (by ID, name or slug).
+
+**Label groups**
+- Follow entity renames and enable/disable.
+
+**Cards**
+- Suppress buttons and the row bell cleared only one entity of a device row; on combined cards they now target the combined group.
+- Combined cards didn't show or undo indefinite suppressions.
+- Collapsed non-essential rows stayed visible with non-essential display off.
+- Hover tooltip could get stuck on screen.
+- Reliability card redrew on every HA state change.
+
+**Options**
+- Editing options could leave a group with no entities.
 
 ### Documentation
-- Corrected docs that disagreed with the behaviour: individual groups fire events for non-essential entities (combined groups relay only essential ones); relayed `entity_id` is the transitioning entity (lists hold one row per device); `poor_signal`, `signal_ok`, `stale` and `stale_recovered` payloads are complete in the README and `AUTOMATION_EXAMPLES.md`; the battery-mapping fallback chain applies only to entities with no mapping row; **Suppress All** also covers low battery (card tooltip, README, `info.md`); `offline_count` attributes can exceed the recorder's 16 KB limit with roughly 85+ entities offline at once.
+- Suppression: an outage entirely inside a suppression is not counted; suppress instead of running `reset_statistics` after maintenance.
+- Non-essential help text corrected in all 29 languages (events still fire in their own group).
+- Event payloads, relay `entity_id`, battery fallback and Suppress All docs corrected.
 
 ## [0.8.2] - 2026-12-06
 

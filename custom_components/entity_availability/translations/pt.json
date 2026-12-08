@@ -18,7 +18,7 @@
         },
         "data_description": {
           "entities": "Entidades a monitorizar para disponibilidade. São totalmente monitorizadas e incluídas em todos os KPIs e alertas.",
-          "non_essential_entities": "Entidades que não afetam a pontuação de saúde do grupo. Visíveis no cartão e contadas nos totais, mas excluídas de todos os KPIs (disponibilidade %, contagem offline, MTBF, MTTR) e nunca ativam alertas. Use para dispositivos onde o tempo de inatividade é aceitável — uma TV, uma impressora, um dispositivo sazonal."
+          "non_essential_entities": "Entidades que não afetam a pontuação de saúde do grupo. Visíveis no cartão e contadas nos totais, mas excluídas da disponibilidade %, da contagem offline, do MTBF, do MTTR e dos sensores de problema principais (que têm versões não essenciais separadas). Os eventos continuam a ser disparados para elas neste grupo; os grupos combinados retransmitem apenas entidades essenciais. Use para dispositivos onde o tempo de inatividade é aceitável — uma TV, uma impressora, um dispositivo sazonal."
         }
       },
       "combined": {
@@ -38,7 +38,7 @@
         },
         "data_description": {
           "labels": "Todas as entidades que tenham uma destas etiquetas — diretamente ou através do seu dispositivo — são monitorizadas. O grupo volta a resolver-se automaticamente quando adiciona ou remove etiquetas em entidades e dispositivos.",
-          "non_essential_label": "Os membros que também tenham qualquer uma destas etiquetas são tratados como não essenciais: exibidos e contados nos totais, mas excluídos de todos os KPIs (disponibilidade %, contagem offline, MTBF, MTTR) e alertas. Deixe vazio para tratar todos os membros como essenciais."
+          "non_essential_label": "As entidades com qualquer uma destas etiquetas são monitorizadas como não essenciais: exibidas e contadas nos totais, mas excluídas da disponibilidade %, da contagem offline, do MTBF, do MTTR e dos sensores de problema principais (que têm versões não essenciais separadas). Os eventos continuam a ser disparados para elas neste grupo; os grupos combinados retransmitem apenas entidades essenciais. São adicionadas como membros mesmo sem uma etiqueta principal. Deixe vazio para tratar todos os membros como essenciais."
         }
       },
       "monitoring": {
@@ -122,9 +122,9 @@
           "signal_enabled": "Ativar monitorização da intensidade do sinal"
         },
         "data_description": {
-          "non_essential_entities": "Entidades exibidas e contadas no cartão, mas excluídas de todos os KPIs (contagem offline, disponibilidade %, MTBF, MTTR) e alertas. Útil para dispositivos que se espera que estejam offline (TV em standby, impressora desligada entre tarefas).",
+          "non_essential_entities": "Entidades que não afetam a pontuação de saúde do grupo. Visíveis no cartão e contadas nos totais, mas excluídas da disponibilidade %, da contagem offline, do MTBF, do MTTR e dos sensores de problema principais (que têm versões não essenciais separadas). Os eventos continuam a ser disparados para elas neste grupo; os grupos combinados retransmitem apenas entidades essenciais. Use para dispositivos onde o tempo de inatividade é aceitável — uma TV, uma impressora, um dispositivo sazonal.",
           "labels": "Todas as entidades que tenham uma destas etiquetas — diretamente ou através do seu dispositivo — são monitorizadas. O grupo volta a resolver-se automaticamente quando adiciona ou remove etiquetas em entidades e dispositivos.",
-          "non_essential_label": "Os membros que também tenham qualquer uma destas etiquetas são tratados como não essenciais: exibidos e contados nos totais, mas excluídos de todos os KPIs (disponibilidade %, contagem offline, MTBF, MTTR) e alertas. Deixe vazio para tratar todos os membros como essenciais.",
+          "non_essential_label": "As entidades com qualquer uma destas etiquetas são monitorizadas como não essenciais: exibidas e contadas nos totais, mas excluídas da disponibilidade %, da contagem offline, do MTBF, do MTTR e dos sensores de problema principais (que têm versões não essenciais separadas). Os eventos continuam a ser disparados para elas neste grupo; os grupos combinados retransmitem apenas entidades essenciais. São adicionadas como membros mesmo sem uma etiqueta principal. Deixe vazio para tratar todos os membros como essenciais.",
           "bad_states": "Estados de entidade que indicam que uma entidade está offline (ex. unavailable, unknown).",
           "cooldown": "Quanto tempo (em segundos) uma entidade deve permanecer num estado mau antes de ser marcada como offline. Evita falsos alarmes por desconexões breves.",
           "staleness_threshold": "Se uma entidade não mudou de estado durante este número de minutos, é marcada como degradada. Defina 0 para desativar.",

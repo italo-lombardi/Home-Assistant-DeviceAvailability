@@ -71,6 +71,13 @@ What is tested (covers PRs #37, #41, #50, #52, #53, #54, #68, core, feat/non-ess
   EC159 (0.8.3 A5) combined suppressed_until lists suppress_indefinitely as null; unsuppress removes it
   EC160 (0.8.3 A1) suppression made <5 min before an HA restart survives it (flush on HA stop).
         DISRUPTIVE: restarts HA; skips unless EA_SMOKE_ALLOW_RESTART=1; last --all pass
+  EC161 (0.8.3 suppression) a suppression's span is booked into total_suppressed_seconds
+        (persisted; MTBF excludes it) after unsuppress + reload
+  EC162 (0.8.3 suppression) a healthy entity suppressed for maintenance keeps availability at
+        100.0 (edge slots filled with the observed state, no fake downtime)
+  EC163 (0.8.3 A19) availability sensor per_device is live in the state but NOT recorded
+  EC164 (0.8.3 A25) label-group auto signal map classifies a %-unit *_rssi sensor as 'percent'
+  EC165 (0.8.3 A41) served reliability card bundle carries the shouldUpdate gate
   EC59 battery level retained in battery_levels when entity goes unavailable (not wiped to None)
   EC90 PR#104: battery_levels drops the key when the reading is gone AND the entity is bad
        (dead device) — no stale % survives; the no-spurious-battery_ok guard is unit-tested
@@ -3004,6 +3011,10 @@ def _run_all_passes():
     audit_083_ecs = {157, 158, 159}
     if _any_grp:
         passes.append(("audit-0.8.3", _any_grp, "", audit_083_ecs))
+    # 8b) 0.8.3 suppression / A19 / A25 / A41 ECs: self-provisioned groups.
+    suppress_083_ecs = {161, 162, 163, 164, 165}
+    if _any_grp:
+        passes.append(("suppress-0.8.3", _any_grp, "", suppress_083_ecs))
     # 9) EC160 (A1) restarts HA — MUST stay the LAST pass; skips unless
     #    EA_SMOKE_ALLOW_RESTART=1.
     if _any_grp:
@@ -9791,6 +9802,8 @@ for e in cfg['data']['entries']:
     # ------------------------------------------------------------------
     if any(ec_enabled(n) for n in (157, 158, 159)):
         _run_audit_083_ecs()
+    if any(ec_enabled(n) for n in (161, 162, 163, 164, 165)):
+        _run_suppress_083_ecs()
     if ec_enabled(160):
         _run_ec160_restart_flush()
 
@@ -10190,6 +10203,252 @@ def _run_ec160_restart_flush():
         chk("EC160 flow completed", False, True, str(e))
     finally:
         _drop_entries(made)
+
+
+def _storage_device_state(entry_id, entity_id):
+    """Read one device_states row from the entry's .storage file (smoke runs in
+    the devcontainer, same filesystem as HA)."""
+    path = f"{_HA_DIR}/config/.storage/entity_availability_{entry_id}"
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f).get("data", {})
+    return (data.get("device_states") or {}).get(entity_id) or {}
+
+
+def _svc(name, body):
+    return api("POST", f"/api/services/entity_availability/{name}", body)
+
+
+def _run_suppress_083_ecs():
+    tag = "ec161"
+    ent = f"sensor.ea_fix_{tag}_a"
+    made = []
+    try:
+        if any(ec_enabled(n) for n in (161, 162, 163)):
+            ss(ent, "on", {"friendly_name": "EA Fix ec161 A"})
+            fid, r = _create_group(f"{_FIX_PREFIX}EC161 Suppress", [ent])
+            ok = r.get("type") == "create_entry"
+            if not ok:
+                api("DELETE", f"/api/config/config_entries/flow/{fid}")
+            else:
+                made.append(r["result"]["entry_id"])
+            chk("EC161-163 throwaway group created", ok and _wait_loaded(made), True)
+            if ok:
+                gid = made[0]
+                avail = _find_state(
+                    "ea_fix_ec161_suppress", "sensor", "_availability_today"
+                )
+                chk("EC161-163 availability sensor found", bool(avail), True)
+                wait(65)  # >= 2 ticks of observed online history
+
+                def _pct():
+                    st = gs_safe(avail) or {}
+                    try:
+                        return float(st.get("state"))
+                    except (TypeError, ValueError):
+                        return None
+
+                if ec_enabled(162):
+                    print(
+                        "\n=== EC162: maintenance window keeps a healthy bar at 100 ===",
+                        flush=True,
+                    )
+                    chk("EC162 baseline availability 100.0", _pct(), 100.0)
+                _svc("suppress_indefinitely", {"entity_id": ent, "group": gid})
+                t_sup = time.time()
+                wait(70)
+                _svc("unsuppress", {"entity_id": ent, "group": gid})
+                span = time.time() - t_sup
+                wait(65)  # first unsuppressed tick credits the edge gap
+                if ec_enabled(162):
+                    chk(
+                        "EC162 availability still 100.0 after suppress/unsuppress",
+                        wait_for(_pct, 100.0, timeout=40),
+                        100.0,
+                        "edge slots must not read as downtime",
+                    )
+                if ec_enabled(163):
+                    print(
+                        "\n=== EC163: per_device live but not recorded ===", flush=True
+                    )
+                    live = (gs_safe(avail) or {}).get("attributes", {})
+                    chk(
+                        "EC163 per_device present in live state",
+                        "per_device" in live,
+                        True,
+                    )
+                    start = time.strftime(
+                        "%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(time.time() - 3600)
+                    )
+                    hist = api(
+                        "GET",
+                        f"/api/history/period/{start}?filter_entity_id={avail}",
+                    )
+                    rows = hist[0] if hist else []
+                    chk("EC163 recorder has history rows", len(rows) > 0, True)
+                    chk(
+                        "EC163 per_device absent from every recorded row",
+                        any("per_device" in (h.get("attributes") or {}) for h in rows),
+                        False,
+                    )
+                if ec_enabled(161):
+                    print(
+                        "\n=== EC161: suppressed span booked + persisted ===",
+                        flush=True,
+                    )
+                    api("POST", f"/api/config/config_entries/entry/{gid}/reload")
+                    _wait_loaded([gid])
+                    wait(3)
+                    row = _storage_device_state(gid, ent)
+                    booked = row.get("total_suppressed_seconds")
+                    chk(
+                        "EC161 total_suppressed_seconds ~ suppression length",
+                        isinstance(booked, (int, float))
+                        and span - 40 <= booked <= span + 5,
+                        True,
+                        f"booked={booked} span={span:.0f}",
+                    )
+                    chk("EC161 suppressed_at cleared", row.get("suppressed_at"), None)
+
+        if ec_enabled(164):
+            _ec164_label_percent_signal()
+
+        if ec_enabled(165):
+            print(
+                "\n=== EC165: reliability card shouldUpdate gate shipped ===",
+                flush=True,
+            )
+            req = urllib.request.Request(
+                BASE + "/entity_availability/entity-availability-card.js",
+                headers={"Authorization": f"Bearer {TOKEN}"},
+                method="GET",
+            )
+            with urllib.request.urlopen(req) as resp:
+                txt = resp.read().decode("utf-8", "replace")
+            chk(
+                "EC165 _relShouldUpdate in served bundle",
+                "_relShouldUpdate(" in txt,
+                True,
+            )
+    except Exception as e:
+        chk("EC161-165 flow completed", False, True, str(e))
+    finally:
+        _drop_entries(made)
+        try:
+            api("DELETE", f"/api/states/{ent}")
+        except Exception:
+            pass
+
+
+def _ec164_label_percent_signal():
+    print("\n=== EC164: label group %-unit signal sensor -> percent ===", flush=True)
+    if not _WS_AVAILABLE:
+        chk("EC164 websocket-client available", False, True)
+        return
+    # A registry entity with no device (so device-sibling detection can't win) and
+    # no existing <slug>_rssi state: our fake %-RSSI sibling is what gets detected.
+    reg = ws_cmds([{"type": "config/entity_registry/list"}])
+    entries = (reg[0].get("result") if reg else None) or []
+    pick = None
+    for e in entries:
+        eid = e.get("entity_id", "")
+        if not eid.startswith(("sensor.", "binary_sensor.")) or e.get("device_id"):
+            continue
+        if "entity_availability" in eid or e.get("disabled_by"):
+            continue
+        if gs_safe(f"sensor.{eid.split('.', 1)[1]}_rssi") is None and gs_safe(eid):
+            pick = eid
+            break
+    chk("EC164 found a device-less registry entity to label", bool(pick), True)
+    if not pick:
+        return
+    rssi = f"sensor.{pick.split('.', 1)[1]}_rssi"
+    old_labels = next(e.get("labels", []) for e in entries if e["entity_id"] == pick)
+    label_id = None
+    lg_entry = None
+    try:
+        res = ws_cmds(
+            [{"type": "config/label_registry/create", "name": "ea_smoke_ec164"}]
+        )
+        label_id = (res[0].get("result") or {}).get("label_id") if res else None
+        chk("EC164 label created", bool(label_id), True, str(res))
+        if not label_id:
+            return
+        ss(rssi, "10", {"unit_of_measurement": "%", "friendly_name": "EC164 RSSI"})
+        ws_cmds(
+            [
+                {
+                    "type": "config/entity_registry/update",
+                    "entity_id": pick,
+                    "labels": [*old_labels, label_id],
+                }
+            ]
+        )
+        r = api(
+            "POST",
+            "/api/config/config_entries/flow",
+            {"handler": "entity_availability"},
+        )
+        fid = r["flow_id"]
+        api(
+            "POST",
+            f"/api/config/config_entries/flow/{fid}",
+            {"entry_type": "label_group"},
+        )
+        api(
+            "POST",
+            f"/api/config/config_entries/flow/{fid}",
+            {"group_name": f"{_FIX_PREFIX}EC164 Label", "labels": [label_id]},
+        )
+        api("POST", f"/api/config/config_entries/flow/{fid}", {})
+        r_done = api(
+            "POST",
+            f"/api/config/config_entries/flow/{fid}",
+            {
+                "battery_threshold": 0,
+                "signal_enabled": True,
+                "availability_windows": ["today"],
+                "recovery_window": 5,
+                "use_device_names": False,
+                "collapse_devices": False,
+            },
+        )
+        if r_done.get("type") == "form":  # signal_mapping step (no static entities)
+            r_done = api("POST", f"/api/config/config_entries/flow/{fid}", {})
+        lg_entry = (r_done.get("result") or {}).get("entry_id")
+        chk("EC164 label group created", bool(lg_entry), True, str(r_done)[:300])
+        if not lg_entry:
+            return
+        _wait_loaded([lg_entry])
+
+        def _nt():
+            diag = api("GET", f"/api/diagnostics/config_entry/{lg_entry}")
+            d = (diag or {}).get("data", diag) or {}
+            smap = (d.get("entities") or {}).get("signal_entity_map") or {}
+            return (smap.get(pick) or {}).get("network_type")
+
+        chk(
+            "EC164 %-unit rssi classified as percent",
+            wait_for(_nt, "percent", timeout=60),
+            "percent",
+        )
+    finally:
+        if lg_entry:
+            api("DELETE", f"/api/config/config_entries/entry/{lg_entry}")
+        ws_cmds(
+            [
+                {
+                    "type": "config/entity_registry/update",
+                    "entity_id": pick,
+                    "labels": old_labels,
+                }
+            ]
+        )
+        if label_id:
+            ws_cmds([{"type": "config/label_registry/delete", "label_id": label_id}])
+        try:
+            api("DELETE", f"/api/states/{rssi}")
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":

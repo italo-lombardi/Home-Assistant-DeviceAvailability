@@ -2868,7 +2868,9 @@ async def test_detect_signal_entity_via_device_class(hass: HomeAssistant) -> Non
 
 def test_infer_network_type_linkquality():
     """_infer_network_type maps _linkquality suffix to zigbee_lqi."""
-    from custom_components.entity_availability.config_flow import _infer_network_type
+    from custom_components.entity_availability.helpers import (
+        infer_network_type as _infer_network_type,
+    )
 
     assert _infer_network_type("sensor.balcony_light_linkquality") == "zigbee_lqi"
     assert _infer_network_type("sensor.device_lqi") == "zigbee_lqi"
@@ -4045,3 +4047,39 @@ async def test_options_flow_rejects_zero_entities(
     assert result["type"] == FlowResultType.FORM
     assert result["errors"] == {CONF_ENTITIES: "no_entities"}
     assert entry.data[CONF_ENTITIES] == ["binary_sensor.device_a"]
+
+
+async def test_signal_mapping_default_percent_for_percent_unit(
+    hass: HomeAssistant,
+) -> None:
+    """A25: the wizard pre-selects 'percent' for a detected %-unit signal sensor
+    (was 'generic', whose dBm scale reads 10 % as good)."""
+    from custom_components.entity_availability.const import CONF_SIGNAL_ENABLED
+
+    hass.states.async_set("binary_sensor.plug", "on")
+    hass.states.async_set("sensor.plug_rssi", "10", {"unit_of_measurement": "%"})
+    result = await _init_flow(hass)
+    result = await _step_group(hass, result["flow_id"], "Pct", ["binary_sensor.plug"])
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            CONF_BAD_STATES: DEFAULT_BAD_STATES,
+            CONF_COOLDOWN: DEFAULT_COOLDOWN,
+            CONF_STALENESS_THRESHOLD: 0,
+        },
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            CONF_BATTERY_THRESHOLD: 0,
+            CONF_AVAILABILITY_WINDOWS: DEFAULT_AVAILABILITY_WINDOWS,
+            CONF_SIGNAL_ENABLED: True,
+        },
+    )
+    assert result["step_id"] == "signal_mapping"
+    defaults = {
+        str(k): k.default()
+        for k in result["data_schema"].schema
+        if "#network" in str(k)
+    }
+    assert defaults == {"binary_sensor.plug#network": "percent"}
