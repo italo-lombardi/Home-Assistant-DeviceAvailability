@@ -697,6 +697,8 @@ the always-enabled **Group Summary** sensor's `reliability` attribute (keyed by
 entity id, non-essential excluded, suppressed included — identical membership to
 the MTBF/MTTR sensors). This is pure exposure: the numbers come from the same
 `reliability_stats()` computation, so they match the dedicated sensors exactly and
-no reliability math changed. The attribute is unrecorded; only a new offline event
-(not per-tick uptime drift) refreshes the live value, so it stays current within
-one event without adding recorder rows. The **Reliability Table card** reads it.
+no reliability math changed. The attribute is unrecorded; only a new offline event,
+a recovery, or a suppression change (not per-tick uptime drift) refreshes the live
+value, so it stays current within one event without adding recorder rows. MTTR
+moves only when an outage is booked (recovery), so it is always fresh after one;
+MTBF and availability % drift with uptime and refresh with the next such event. The **Reliability Table card** reads it.
