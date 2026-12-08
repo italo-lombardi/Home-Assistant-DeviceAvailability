@@ -975,31 +975,38 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
             for entity_id, until in self._suppressed.items()
             if entity_id in self._entities
         }
-        availability = await self.hass.async_add_executor_job(
-            AvailabilityStorage.encode_snapshot, frozen
-        )
-        data = {
-            "availability": availability,
-            "suppressed": suppressed_data,
-            "device_states": device_states_data,
-            # Host-stall telemetry, persisted so a diagnostics download after the
-            # restart a freeze usually triggers still reflects the stall history.
-            "stall": {
-                "count": self._save_stall_count,
-                "last_wall_ms": self._last_stall_wall_ms,
-                "last_at": self._last_stall_at,
-                "gc_contaminated_count": self._gc_contaminated_save_count,
-            },
-        }
-        _LOGGER.debug(
-            "[%s] Saving storage: %d availability entries, %d suppressed, %d offline device states",
-            self.group_name,
-            len(data["availability"]),
-            len(data["suppressed"]),
-            len(device_states_data),
-        )
-        await self._store.async_save(data)
+        # The snapshot is complete: clear the flag NOW so a change made while the
+        # encode/disk write is awaited re-marks it dirty and is saved next time
+        # (clearing after the await lost it). A failed/cancelled write re-marks it.
         self._dirty = False
+        try:
+            availability = await self.hass.async_add_executor_job(
+                AvailabilityStorage.encode_snapshot, frozen
+            )
+            data = {
+                "availability": availability,
+                "suppressed": suppressed_data,
+                "device_states": device_states_data,
+                # Host-stall telemetry, persisted so a diagnostics download after the
+                # restart a freeze usually triggers still reflects the stall history.
+                "stall": {
+                    "count": self._save_stall_count,
+                    "last_wall_ms": self._last_stall_wall_ms,
+                    "last_at": self._last_stall_at,
+                    "gc_contaminated_count": self._gc_contaminated_save_count,
+                },
+            }
+            _LOGGER.debug(
+                "[%s] Saving storage: %d availability entries, %d suppressed, %d offline device states",
+                self.group_name,
+                len(data["availability"]),
+                len(data["suppressed"]),
+                len(device_states_data),
+            )
+            await self._store.async_save(data)
+        except BaseException:
+            self._dirty = True
+            raise
         # Timing for Diagnostics.
         total_ms = (time.perf_counter() - t_total0) * 1000
         self._last_save_onloop_cpu_ms = onloop_cpu_ms
