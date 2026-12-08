@@ -741,6 +741,19 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                         None if device.is_offline else ds.get("battery_level")
                     )
                     device.is_low_battery = ds.get("is_low_battery", False)
+                    # Edge flags: without them every restart re-fires `stale` /
+                    # `poor_signal` for conditions that began before it. Stale is only
+                    # restorable when last_changed (also persisted) drives staleness;
+                    # in last_updated mode age is re-read from HA state each poll.
+                    device.is_stale = bool(
+                        ds.get("is_stale", False)
+                        and self._staleness_threshold > 0
+                        and not self._staleness_use_last_updated
+                    )
+                    device.prev_signal_poor = bool(
+                        ds.get("prev_signal_poor", False) and self._signal_enabled
+                    )
+                    device.signal_edge_restored = device.prev_signal_poor
                     if entity_id in self._entities:
                         self._device_states[entity_id] = device
             # Restore persisted host-stall telemetry so a diagnostics download after a
@@ -812,6 +825,8 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                 or device.offline_event_count > 0
                 or device.monitored_since is not None
                 or device.is_low_battery
+                or device.is_stale
+                or device.prev_signal_poor
                 or device.last_changed is not None
                 or device.suppressed_at is not None
             ):
@@ -839,6 +854,8 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                     "total_offline_seconds": device.total_offline_seconds,
                     "battery_level": device.battery_level,
                     "is_low_battery": device.is_low_battery,
+                    "is_stale": device.is_stale,
+                    "prev_signal_poor": device.prev_signal_poor,
                     "last_changed": device.last_changed.isoformat()
                     if device.last_changed
                     else None,
@@ -1824,7 +1841,12 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
             device.is_degraded = (not device.is_offline) and (battery_low or is_stale)
 
             # Signal quality transition events
-            if self._signal_enabled:
+            if self._signal_enabled and (
+                device.signal_edge_restored and device.signal_quality is None
+            ):
+                pass  # restored edge, no reading yet — keep prev_signal_poor as is
+            elif self._signal_enabled:
+                device.signal_edge_restored = False
                 signal_poor = device.signal_quality == "poor"
                 was_poor = device.prev_signal_poor
                 if signal_poor and not was_poor:

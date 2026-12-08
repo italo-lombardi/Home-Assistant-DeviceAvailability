@@ -621,6 +621,16 @@ and on **unload/reload** of the group — so a normal restart never rolls back a
 recovery, a suppression, a statistics reset or the last buckets. (Before 0.8.3
 HA stop did not trigger it: up to 5 minutes were lost on every restart.)
 
+**Edge flags survive a restart.** The saved per-entity state includes whether the
+entity was **stale** and whether its signal was **poor**, so a restart does not
+re-fire `stale` / `poor_signal` for a condition that began before it, and one that
+ended while HA was down fires its `stale_recovered` / `signal_ok` once on the first
+refresh. Stale is restored only when staleness follows the entity's last *change*
+(the default); with *use last updated* the age is re-read from HA's state each
+poll, so nothing is restored. A restored poor signal waits for the first signal
+reading before deciding (a sensor still `unavailable` right after boot is not read
+as a recovery).
+
 > **History is not recovered by widening.** Narrowing a window discards buckets
 > beyond the new (shorter) retention on the next save; widening the window again
 > later does **not** bring that history back — it only begins retaining the longer

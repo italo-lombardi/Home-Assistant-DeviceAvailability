@@ -40,6 +40,10 @@ class DeviceState:
     signal_source: str | None = None
     # transition tracker for EVENT_POOR_SIGNAL / EVENT_SIGNAL_OK
     prev_signal_poor: bool = False
+    # True while prev_signal_poor was restored from storage and no signal reading has
+    # arrived yet (transient): skip the edge check so an unavailable sensor right after
+    # boot is not read as a recovery.
+    signal_edge_restored: bool = False
     # True once any signal reading has been classified (transient). Only the very
     # first reading seeds instantly; a post-gap re-entry into poor is debounced.
     signal_seen: bool = False
