@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [0.8.3] - Unreleased
+## [0.8.3] - 2026-12-08
 
 ### Changed
 - **Suppression is a maintenance window.** Suppressed time is excluded from MTBF (it counted as uptime), MTTR and availability %. Event `downtime_seconds` still shows the full outage.
