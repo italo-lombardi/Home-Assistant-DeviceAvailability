@@ -631,9 +631,12 @@ re-fire `stale` / `poor_signal` for a condition that began before it (and `stale
 ended while HA was down fires its `stale_recovered` / `signal_ok` once on the first
 refresh. Stale is restored only when staleness follows the entity's last *change*
 (the default); with *use last updated* the age is re-read from HA's state each
-poll, so nothing is restored. A restored poor signal waits for the first signal
-reading before deciding (a sensor still `unavailable` right after boot is not read
-as a recovery).
+poll, so nothing is restored. A restored stale flag is held for the first minute of startup grace while the entity is still
+`unavailable` (it cannot be judged yet, so it is still counted stale during that
+minute) and is then re-evaluated normally. A restored poor signal waits for the
+first signal reading before deciding (a sensor still `unavailable` right after boot
+is not read as a recovery); if no reading arrives by the end of startup grace the
+edge is dropped silently, so a later poor reading fires `poor_signal` afresh.
 
 > **History is not recovered by widening.** Narrowing a window discards buckets
 > beyond the new (shorter) retention on the next save; widening the window again
