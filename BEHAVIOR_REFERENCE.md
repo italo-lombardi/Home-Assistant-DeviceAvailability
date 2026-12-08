@@ -496,12 +496,12 @@ entity as essential (after the per-group override) and unsuppressed.
   the entity. When the members' settings for the entity match, the row is one
   member's view (an unsuppressed member wins over a suppressed one; otherwise
   the first member listed), so another member confirming earlier (e.g. shorter
-  cooldown) is not relayed. The relay follows events, not the row itself: if the row's state changes
+  cooldown) is not relayed. With differing settings each member has its own row
+  and the first one to go bad is relayed. Only members that monitor the entity
+  as essential and unsuppressed count. The relay follows events, not the row itself: if the row's state changes
   without any member event (e.g. suppressing the entity in the member group whose
   state the row shows, which hands the row to another member), the combined count
-  moves but no event is relayed; the combined sensors always show the right value. With differing settings each member has its own row
-  and the first one to go bad is relayed. Only members that monitor the entity
-  as essential and unsuppressed count.
+  moves but no event is relayed; the combined sensors always show the right value.
 - The payload `entity_id` is the bare entity_id of the entity that transitioned,
   copied unchanged from the member event (never the internal `row_key`). With
   device collapse on (the owning group has both *use device names* and *collapse
