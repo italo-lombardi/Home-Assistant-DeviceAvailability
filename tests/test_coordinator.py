@@ -9557,3 +9557,40 @@ async def test_label_group_live_ne_only_entity_joins(hass: HomeAssistant):
 
     assert set(coord.monitored_entities) == {"binary_sensor.jm", "binary_sensor.jn"}
     assert coord._non_essential == ["binary_sensor.jn"]
+
+
+@pytest.mark.parametrize("restored_level", [None, 15])
+async def test_battery_threshold_zero_clears_restored_low_flag(
+    mock_hass: HomeAssistant, mock_config_data, restored_level
+) -> None:
+    """A24: with battery monitoring off (threshold 0) a low flag restored from
+    storage clears silently — no stuck any_low_battery, no spurious battery_ok.
+
+    MUTATION: drop the `threshold <= 0` clear -> flag stuck (level None) / battery_ok
+    fired (level 15), red.
+    """
+    from pytest_homeassistant_custom_component.common import async_capture_events
+
+    from custom_components.entity_availability.const import EVENT_BATTERY_OK
+
+    mock_hass.states.async_set("binary_sensor.device_a", "on")
+    mock_hass.states.async_set("sensor.device_a_battery", "15")
+    cfg = {**mock_config_data, CONF_BATTERY_THRESHOLD: 0}
+    entry = MockConfigEntry(
+        version=1, domain=DOMAIN, title="T", data=cfg, entry_id="a24"
+    )
+    events = async_capture_events(mock_hass, EVENT_BATTERY_OK)
+    with patch.object(
+        EntityAvailabilityCoordinator, "_async_save_storage", new_callable=AsyncMock
+    ):
+        coord = EntityAvailabilityCoordinator(mock_hass, entry)
+        coord._last_update = None
+        await coord._async_update_data()
+        device = coord.device_states["binary_sensor.device_a"]
+        device.is_low_battery = True
+        device.battery_level = restored_level
+        await coord._async_update_data()
+        await mock_hass.async_block_till_done()
+    assert device.is_low_battery is False
+    assert device.battery_level is None
+    assert events == []

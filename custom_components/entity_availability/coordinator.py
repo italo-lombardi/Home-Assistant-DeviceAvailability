@@ -1485,6 +1485,12 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                 and device.battery_level < self._battery_threshold + BATTERY_HYSTERESIS
             ):
                 battery_low = True
+            if self._battery_threshold <= 0:
+                # Battery monitoring off: silently drop any flag/level restored from
+                # storage (or left from before the threshold was set to 0). No
+                # battery_ok event — nothing is monitored — and the flag can't stick.
+                device.is_low_battery = False
+                device.battery_level = None
 
             # Signal check — always clear level when sensor unavailable. Unlike
             # battery (which retains last-known while the entity is healthy),

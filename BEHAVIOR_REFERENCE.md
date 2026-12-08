@@ -182,7 +182,9 @@ immediately.
 ## 5. Battery lifecycle
 
 Battery monitoring is **on by default** — `battery_threshold` is **20 %** (set
-it to 0 to switch battery off entirely).
+it to 0 to switch battery off entirely). Switching it off clears any low-battery
+flag and stored level on the next refresh, silently: no `battery_ok` event fires,
+and `any_low_battery` / `low_battery_count` drop to off / 0.
 
 **Where the level is read from.** Every entity you track gets a battery-mapping
 row when you set the group up, so in practice the mapping is what's read:
