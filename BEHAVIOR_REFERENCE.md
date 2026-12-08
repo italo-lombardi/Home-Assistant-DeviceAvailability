@@ -623,7 +623,7 @@ HA stop did not trigger it: up to 5 minutes were lost on every restart.)
 
 **Edge flags survive a restart.** The saved per-entity state includes whether the
 entity was **stale** and whether its signal was **poor**, so a restart does not
-re-fire `stale` / `poor_signal` for a condition that began before it, and one that
+re-fire `stale` / `poor_signal` for a condition that began before it (and `stale_recovered` still reports when the data went stale), and one that
 ended while HA was down fires its `stale_recovered` / `signal_ok` once on the first
 refresh. Stale is restored only when staleness follows the entity's last *change*
 (the default); with *use last updated* the age is re-read from HA's state each

@@ -18,7 +18,7 @@ class DeviceState:
     is_degraded: bool = False
     is_stale: bool = False
     # Last-activity time that tripped the current stale flag (set on the rising
-    # edge, echoed by stale_recovered). Transient: a restart re-detects stale.
+    # edge, echoed by stale_recovered). Persisted with is_stale across restarts.
     stale_since: datetime | None = None
     is_low_battery: bool = False
     is_suppressed: bool = False

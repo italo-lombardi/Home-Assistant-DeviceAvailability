@@ -123,6 +123,43 @@ async def test_stale_recovery_fires_when_it_ended_during_downtime(
     await c2._async_update_data()
     await hass.async_block_till_done()
     assert len(rec) == 1
+    # The recovery still reports when the data went stale, not the fresh-update time.
+    assert rec[0].data["stale_since"] == old.isoformat()
+
+
+async def test_corrupt_stale_since_is_dropped(mock_hass, mock_config_data) -> None:
+    hass = mock_hass
+    entry = _stale_entry(mock_config_data)
+    entry.add_to_hass(hass)
+    old = _set_age(hass, 5)
+    saved_box.clear()
+    c1 = EntityAvailabilityCoordinator(hass, entry)
+    _wire(c1, None)
+    await c1._async_update_data()
+    c1.device_states[EID].last_changed = old
+    await c1._async_update_data()
+    await c1._async_save_storage()
+    saved_box["p"]["device_states"][EID]["stale_since"] = "not-a-date"
+    c2 = await _restart(hass, entry)
+    assert c2.device_states[EID].is_stale is True
+    assert c2.device_states[EID].stale_since is None
+
+
+async def test_naive_stale_since_gets_utc(mock_hass, mock_config_data) -> None:
+    hass = mock_hass
+    entry = _stale_entry(mock_config_data)
+    entry.add_to_hass(hass)
+    old = _set_age(hass, 5)
+    saved_box.clear()
+    c1 = EntityAvailabilityCoordinator(hass, entry)
+    _wire(c1, None)
+    await c1._async_update_data()
+    c1.device_states[EID].last_changed = old
+    await c1._async_update_data()
+    await c1._async_save_storage()
+    saved_box["p"]["device_states"][EID]["stale_since"] = "2026-01-01T00:00:00"
+    c2 = await _restart(hass, entry)
+    assert c2.device_states[EID].stale_since.tzinfo is not None
 
 
 async def test_stale_flag_not_restored_in_last_updated_mode(

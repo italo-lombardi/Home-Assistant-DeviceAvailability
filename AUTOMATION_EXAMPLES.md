@@ -825,7 +825,7 @@ automation:
 
 ## Non-Essential entities
 
-Non-essential entities appear on the card and count toward `total_entities` but are excluded from offline/battery events and KPIs. The dedicated sensors let you observe them separately without triggering the same alerts as essential devices.
+Non-essential entities appear on the card and count toward `total_entities` but are excluded from the KPIs, counts and problem sensors (`any_offline` etc.). Individual groups still fire events for them (their counts leave them out); combined groups do not relay them. The dedicated sensors let you observe them separately without triggering the same alerts as essential devices.
 
 | Sensor / binary sensor | Covers |
 |---|---|

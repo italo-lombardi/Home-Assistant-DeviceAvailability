@@ -750,6 +750,15 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                         and self._staleness_threshold > 0
                         and not self._staleness_use_last_updated
                     )
+                    try:
+                        raw_ss = ds.get("stale_since") if device.is_stale else None
+                        if raw_ss:
+                            ts = datetime.fromisoformat(raw_ss)
+                            if ts.tzinfo is None:
+                                ts = ts.replace(tzinfo=timezone.utc)
+                            device.stale_since = ts
+                    except (ValueError, TypeError):
+                        device.stale_since = None
                     device.prev_signal_poor = bool(
                         ds.get("prev_signal_poor", False) and self._signal_enabled
                     )
@@ -855,6 +864,9 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                     "battery_level": device.battery_level,
                     "is_low_battery": device.is_low_battery,
                     "is_stale": device.is_stale,
+                    "stale_since": device.stale_since.isoformat()
+                    if device.stale_since
+                    else None,
                     "prev_signal_poor": device.prev_signal_poor,
                     "last_changed": device.last_changed.isoformat()
                     if device.last_changed
