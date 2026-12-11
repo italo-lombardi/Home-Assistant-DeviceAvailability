@@ -11,7 +11,7 @@ import voluptuous as vol
 from homeassistant.const import CONF_OPTIONS
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers.trigger import TriggerConfig
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.entity_availability import trigger as ea_trigger
 from custom_components.entity_availability.const import (

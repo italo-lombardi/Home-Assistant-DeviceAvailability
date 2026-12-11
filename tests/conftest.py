@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 from homeassistant.const import STATE_ON
 from homeassistant.core import HomeAssistant
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.entity_availability.const import (
     CONF_AVAILABILITY_WINDOWS,
@@ -25,14 +25,6 @@ from custom_components.entity_availability.const import (
     DEFAULT_STALENESS_THRESHOLD,
     DOMAIN,
 )
-
-pytest_plugins = "pytest_homeassistant_custom_component"
-
-
-@pytest.fixture(autouse=True)
-def auto_enable_custom_integrations(enable_custom_integrations):
-    """Enable custom integrations for all tests."""
-    yield
 
 
 @pytest.fixture

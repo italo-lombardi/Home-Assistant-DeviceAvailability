@@ -9,7 +9,7 @@ import pytest
 from freezegun import freeze_time
 from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant, State
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.entity_availability.const import (
     CONF_BAD_STATES,
@@ -9401,7 +9401,7 @@ async def _label_registry_setup(hass: HomeAssistant):
 
 async def _settle_label_refresh(hass: HomeAssistant) -> None:
     from homeassistant.util import dt as dt_util
-    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+    from pytest_homeassistant.common import async_fire_time_changed
 
     await hass.async_block_till_done()
     with (
@@ -9582,7 +9582,7 @@ async def test_battery_threshold_zero_clears_restored_low_flag(
     MUTATION: drop the `threshold <= 0` clear -> flag stuck (level None) / battery_ok
     fired (level 15), red.
     """
-    from pytest_homeassistant_custom_component.common import async_capture_events
+    from pytest_homeassistant.common import async_capture_events
 
     from custom_components.entity_availability.const import EVENT_BATTERY_OK
 

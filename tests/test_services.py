@@ -514,7 +514,7 @@ async def test_suppress_updates_all_coordinators_sharing_entity(
     mock_hass: HomeAssistant, mock_config_data
 ) -> None:
     """Suppress service calls suppress_entity on ALL coordinators that monitor the entity."""
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from pytest_homeassistant.common import MockConfigEntry
 
     from custom_components.entity_availability.const import CONF_ENTITIES
 
@@ -649,7 +649,7 @@ async def test_suppress_with_group_scopes_to_that_group(
     mock_hass: HomeAssistant, mock_config_data
 ) -> None:
     """suppress with entity_id+group only suppresses in the named group."""
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from pytest_homeassistant.common import MockConfigEntry
 
     from custom_components.entity_availability.const import CONF_ENTITIES
 
@@ -710,7 +710,7 @@ async def test_suppress_indefinitely_with_group_scopes_to_that_group(
     mock_hass: HomeAssistant, mock_config_data
 ) -> None:
     """suppress_indefinitely with entity_id+group only suppresses in the named group."""
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from pytest_homeassistant.common import MockConfigEntry
 
     from custom_components.entity_availability.const import CONF_ENTITIES
 
@@ -767,7 +767,7 @@ async def test_unsuppress_with_group_scopes_to_that_group(
     mock_hass: HomeAssistant, mock_config_data
 ) -> None:
     """unsuppress with entity_id+group only unsuppresses in the named group."""
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from pytest_homeassistant.common import MockConfigEntry
 
     from custom_components.entity_availability.const import CONF_ENTITIES
 
@@ -828,7 +828,7 @@ async def test_reset_statistics_with_group_scopes_to_that_group(
     mock_hass: HomeAssistant, mock_config_data
 ) -> None:
     """reset_statistics with entity_id+group only resets in the named group."""
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from pytest_homeassistant.common import MockConfigEntry
 
     from custom_components.entity_availability.const import CONF_ENTITIES
 
@@ -1049,7 +1049,7 @@ async def test_reset_statistics_with_group_slug(
     mock_hass: HomeAssistant, mock_config_data
 ) -> None:
     """reset_statistics with slug form of group name resets only the matching group."""
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from pytest_homeassistant.common import MockConfigEntry
 
     from custom_components.entity_availability.const import CONF_ENTITIES
 
@@ -1109,7 +1109,7 @@ async def test_reset_statistics_group_only_slug(
     mock_hass: HomeAssistant, mock_config_data
 ) -> None:
     """reset_statistics with group-only slug (no entity_id) resets all in matched group only."""
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from pytest_homeassistant.common import MockConfigEntry
 
     from custom_components.entity_availability.const import CONF_ENTITIES
 

@@ -8,7 +8,7 @@ from homeassistant import config_entries
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.entity_availability.const import (
     CONF_AVAILABILITY_WINDOWS,
@@ -1699,7 +1699,7 @@ class TestUseDeviceNamesConfigFlow:
 
     async def test_use_device_names_in_options_flow(self, hass):
         """Test use_device_names flag survives options flow round-trip."""
-        from pytest_homeassistant_custom_component.common import MockConfigEntry
+        from pytest_homeassistant.common import MockConfigEntry
 
         from custom_components.entity_availability.const import (
             CONF_AVAILABILITY_WINDOWS,
@@ -2066,7 +2066,7 @@ async def test_options_flow_existing_map_default_skips_detect(
 
     Covers: 493->494 (entity present in existing_map → skip detect call).
     """
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from pytest_homeassistant.common import MockConfigEntry
 
     from custom_components.entity_availability.const import (
         CONF_RECOVERY_WINDOW,
