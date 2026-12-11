@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 from homeassistant.const import STATE_ON, STATE_UNAVAILABLE
 from homeassistant.core import State
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.entity_availability.const import (
     CONF_ENTITIES,

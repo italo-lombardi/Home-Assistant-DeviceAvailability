@@ -1,7 +1,13 @@
-# Only pin PHACC + repo-specific deps. PHACC transitively pins pytest,
-# pytest-asyncio, pytest-cov, etc. Pinning them directly causes unsatisfiable
-# dependabot bumps (pytest==9.0.3 is hard-pinned upstream).
-pytest-homeassistant-custom-component>=0.13.356
+# Only pin pytest-homeassistant + repo-specific deps. pytest-homeassistant
+# (official successor of the dead pytest-homeassistant-custom-component) pins
+# homeassistant to the same version and transitively pins pytest,
+# pytest-asyncio, etc. Pinning them directly causes unsatisfiable
+# dependabot bumps. Do NOT co-install pytest-homeassistant-custom-component
+# (overlapping fixtures).
+pytest-homeassistant==2026.12.2
+# pytest-homeassistant does not ship pytest-cov (phcc did); pin to HA core's
+# requirements_test.txt version for pytest.ini's --cov-fail-under gate.
+pytest-cov==7.1.0
 # Match CI's ruff exactly (validate.yml) so local check/format can't pass on a
 # different version — a homebrew/pip ruff drift otherwise ships lint CI rejects.
 ruff==0.16.1

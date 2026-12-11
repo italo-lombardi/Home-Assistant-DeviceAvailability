@@ -54,8 +54,7 @@ jobs:
           python-version: "3.14"
       - name: Install dependencies
         run: |
-          pip install -r requirements_test.txt 2>/dev/null || true
-          pip install pytest pytest-homeassistant-custom-component pytest-cov
+          pip install -r requirements_test.txt
       - name: Run tests
         run: pytest tests/ --tb=short -q
 

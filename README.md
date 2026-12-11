@@ -965,10 +965,10 @@ Contributions are welcome! Please:
 ```bash
 git clone https://github.com/italo-lombardi/Home-Assistant-EntityAvailability.git
 
-python -m venv venv
-source venv/bin/activate
+uv venv .venv -p 3.14
+source .venv/bin/activate
 
-pip install homeassistant pytest pytest-homeassistant-custom-component
+uv pip install -r requirements_test.txt
 ```
 
 ### Running Tests

@@ -12,7 +12,7 @@ from datetime import timedelta
 
 from homeassistant.const import EVENT_STATE_CHANGED, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
-from pytest_homeassistant_custom_component.common import async_fire_time_changed
+from pytest_homeassistant.common import async_fire_time_changed
 
 from custom_components.entity_availability.const import (
     CONF_SIGNAL_ENABLED,
